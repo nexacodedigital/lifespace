@@ -742,67 +742,121 @@
                     </div>
                 </div>
 
-                <!-- VIEW: KANBAN TASKS -->
-                <div id="view-tasks" class="view-section hide h-full flex flex-col w-full">
-                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-3 w-full">
-                        <div>
-                            <p class="text-gray-500 font-medium mb-3">
-                                Kelola aktivitas harian dengan metode Drag &amp; Drop atau jadwalkan Task Berulang Otomatis.
-                            </p>
-                            <!-- FILTER TANGGAL TASKS -->
-                            <div class="flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 p-2 rounded-xl">
-                                <span class="text-xs font-bold text-gray-500 px-1"><i class="far fa-calendar-alt mr-1"></i>Pilih Tanggal:</span>
-                                <input type="date" id="task-filter-date" class="text-xs p-1.5 bg-white border border-gray-300 rounded-lg outline-none cursor-pointer focus:ring-1 focus:ring-primary font-medium" onchange="renderTasks()">
-                                <button onclick="document.getElementById('task-filter-date').value=''; renderTasks()" class="bg-gray-200 text-gray-700 hover:bg-gray-300 px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer" title="Tampilkan semua data task">
-                                    Semua Task
-                                </button>
-                                <button onclick="setTaskFilterToday()" class="bg-primary text-white hover:bg-blue-800 px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm cursor-pointer" title="Hanya tampilkan hari ini">
-                                    Hari Ini
-                                </button>
+                                <!-- VIEW: KANBAN TASKS (DAILY ACTIVITY PRO) -->
+                <div id="view-tasks" class="view-section hide h-full flex flex-col w-full pb-8">
+                    <!-- HERO BANNER & PROGRESS HARIAN -->
+                    <div class="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-900 rounded-3xl p-5 md:p-6 text-white shadow-xl mb-5 relative overflow-hidden">
+                        <div class="absolute -right-10 -top-10 w-56 h-56 bg-blue-500/20 rounded-full blur-3xl pointer-events-none"></div>
+                        <div class="relative z-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+                            <div>
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-[11px] font-bold uppercase tracking-wider text-blue-200 mb-2">
+                                    <i class="fas fa-bolt text-yellow-300"></i> Daily Activity Board
+                                </span>
+                                <h2 id="task-hero-title" class="text-2xl md:text-3xl font-extrabold leading-tight">Aktivitas Hari Ini</h2>
+                                <p id="task-hero-subtitle" class="text-xs md:text-sm text-blue-200 mt-1">Drag &amp; drop kartu atau klik tombol cepat untuk menyelesaikan tugasmu.</p>
+                            </div>
+
+                            <!-- PROGRESS COMPLETION CARD -->
+                            <div class="bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl p-4 w-full lg:w-72 flex-shrink-0">
+                                <div class="flex justify-between items-center text-xs font-bold mb-1.5">
+                                    <span class="text-blue-100">Progres Penyelesaian</span>
+                                    <span id="task-progress-pct" class="font-mono text-base font-extrabold text-yellow-300">0%</span>
+                                </div>
+                                <div class="w-full bg-white/20 rounded-full h-2.5 overflow-hidden">
+                                    <div id="task-progress-bar" class="bg-gradient-to-r from-emerald-400 to-cyan-400 h-2.5 rounded-full transition-all duration-500" style="width: 0%"></div>
+                                </div>
+                                <p id="task-progress-sub" class="text-[11px] text-blue-200 font-semibold mt-1.5">0 dari 0 tugas selesai</p>
                             </div>
                         </div>
-                        <div class="flex gap-2 flex-wrap mt-2 md:mt-0">
-                            <button onclick="viewArchivedTasks()" class="bg-blue-50 text-blue-700 border border-blue-200 px-4 py-2 rounded-xl hover:bg-blue-100 shadow-sm admin-only text-sm font-bold transition cursor-pointer">
-                                <i class="fas fa-history mr-2"></i>Lihat Arsip
+                    </div>
+
+                    <!-- CONTROL BAR: NAVIGASI TANGGAL, SEARCH & AKSI -->
+                    <div class="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm mb-5 flex flex-col xl:flex-row justify-between items-stretch xl:items-center gap-3">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <!-- NAVIGASI TANGGAL CEPAT (< TGL >) -->
+                            <div class="flex items-center bg-gray-50 border border-gray-200 rounded-xl p-1 gap-1">
+                                <button onclick="shiftTaskFilterDate(-1)" class="w-8 h-8 rounded-lg hover:bg-white hover:shadow-2xs text-gray-600 flex items-center justify-center transition cursor-pointer" title="Hari Sebelumnya">
+                                    <i class="fas fa-chevron-left text-xs"></i>
+                                </button>
+                                <input type="date" id="task-filter-date" class="text-xs px-2 py-1 bg-transparent outline-none cursor-pointer font-bold text-gray-800" onchange="renderTasks()">
+                                <button onclick="shiftTaskFilterDate(1)" class="w-8 h-8 rounded-lg hover:bg-white hover:shadow-2xs text-gray-600 flex items-center justify-center transition cursor-pointer" title="Hari Berikutnya">
+                                    <i class="fas fa-chevron-right text-xs"></i>
+                                </button>
+                            </div>
+
+                            <button onclick="setTaskFilterToday()" id="btn-task-today" class="bg-primary text-white hover:bg-blue-800 px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer">
+                                Hari Ini
                             </button>
-                            <button onclick="massArchiveTasks()" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-xl hover:bg-gray-300 shadow-sm admin-only text-sm font-bold transition cursor-pointer">
-                                <i class="fas fa-archive mr-2"></i>Arsip Semua Done
+                            <button onclick="document.getElementById('task-filter-date').value=''; renderTasks()" id="btn-task-all" class="bg-gray-100 text-gray-700 hover:bg-gray-200 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer">
+                                Semua Task
                             </button>
-                            <button onclick="openModal('taskModal')" class="bg-primary text-white px-5 py-2 rounded-xl hover:bg-blue-800 shadow-sm admin-only font-bold text-sm transition cursor-pointer">
-                                <i class="fas fa-plus mr-2"></i>Tambah Task
+
+                            <!-- CARI TUGAS -->
+                            <div class="relative flex-1 min-w-[160px] sm:w-48">
+                                <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+                                <input type="text" id="task-search-input" oninput="renderTasks()" placeholder="Cari tugas..." class="w-full pl-8 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium outline-none focus:bg-white focus:border-primary transition">
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 flex-wrap justify-end">
+                            <button onclick="viewArchivedTasks()" class="bg-blue-50 text-blue-700 border border-blue-200 px-3.5 py-2 rounded-xl hover:bg-blue-100 admin-only text-xs font-bold transition cursor-pointer">
+                                <i class="fas fa-history mr-1.5"></i>Arsip
+                            </button>
+                            <button onclick="massArchiveTasks()" class="bg-gray-100 text-gray-700 border border-gray-200 px-3.5 py-2 rounded-xl hover:bg-gray-200 admin-only text-xs font-bold transition cursor-pointer">
+                                <i class="fas fa-archive mr-1.5"></i>Arsip Done
+                            </button>
+                            <button onclick="openModal('taskModal')" class="bg-primary text-white px-4 py-2 rounded-xl hover:bg-blue-800 shadow-md admin-only font-bold text-xs transition flex items-center gap-1.5 cursor-pointer">
+                                <i class="fas fa-plus"></i>Tambah Task
                             </button>
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 flex-1 pb-4 w-full">
-                        <div class="bg-gray-100 rounded-2xl flex flex-col h-full overflow-hidden shadow-sm">
-                            <div class="p-3.5 bg-gray-200 border-b border-gray-300 font-bold text-gray-700 text-xs tracking-wider flex justify-between items-center">
-                                <span>TO DO</span> 
-                                <span id="count-todo" class="bg-gray-300 px-2 py-0.5 rounded-full text-xs font-mono shadow-sm">0</span>
+                    <!-- 4 KOLOM KANBAN MODERN -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 flex-1 pb-4 w-full">
+                        <!-- TO DO -->
+                        <div class="bg-slate-100/90 rounded-2xl flex flex-col h-full overflow-hidden border border-slate-200/80 shadow-2xs">
+                            <div class="px-4 py-3 bg-white border-b border-slate-200 flex justify-between items-center">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                                    <span class="font-extrabold text-slate-700 text-xs tracking-wider uppercase">To Do</span>
+                                </div>
+                                <span id="count-todo" class="bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold">0</span>
                             </div>
                             <div id="col-todo" class="kanban-col p-3 space-y-3 flex-1 overflow-y-auto custom-scrollbar" data-status="todo"></div>
                         </div>
-                        
-                        <div class="bg-blue-50 rounded-2xl flex flex-col h-full overflow-hidden border border-blue-100 shadow-sm">
-                            <div class="p-3.5 bg-blue-100 border-b border-blue-200 font-bold text-blue-800 text-xs tracking-wider flex justify-between items-center">
-                                <span>PROGRESS</span> 
-                                <span id="count-progress" class="bg-blue-200 px-2 py-0.5 rounded-full text-xs font-mono shadow-sm">0</span>
+
+                        <!-- PROGRESS -->
+                        <div class="bg-blue-50/60 rounded-2xl flex flex-col h-full overflow-hidden border border-blue-200/70 shadow-2xs">
+                            <div class="px-4 py-3 bg-white border-b border-blue-200/80 flex justify-between items-center">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse"></span>
+                                    <span class="font-extrabold text-blue-800 text-xs tracking-wider uppercase">In Progress</span>
+                                </div>
+                                <span id="count-progress" class="bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold">0</span>
                             </div>
                             <div id="col-progress" class="kanban-col p-3 space-y-3 flex-1 overflow-y-auto custom-scrollbar" data-status="progress"></div>
                         </div>
-                        
-                        <div class="bg-green-50 rounded-2xl flex flex-col h-full overflow-hidden border border-green-100 shadow-sm">
-                            <div class="p-3.5 bg-green-100 border-b border-green-200 font-bold text-green-800 text-xs tracking-wider flex justify-between items-center">
-                                <span>DONE</span> 
-                                <span id="count-done" class="bg-green-200 px-2 py-0.5 rounded-full text-xs font-mono shadow-sm">0</span>
+
+                        <!-- DONE -->
+                        <div class="bg-emerald-50/60 rounded-2xl flex flex-col h-full overflow-hidden border border-emerald-200/70 shadow-2xs">
+                            <div class="px-4 py-3 bg-white border-b border-emerald-200/80 flex justify-between items-center">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                                    <span class="font-extrabold text-emerald-800 text-xs tracking-wider uppercase">Done</span>
+                                </div>
+                                <span id="count-done" class="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold">0</span>
                             </div>
                             <div id="col-done" class="kanban-col p-3 space-y-3 flex-1 overflow-y-auto custom-scrollbar" data-status="done"></div>
                         </div>
-                        
-                        <div class="bg-red-50 rounded-2xl flex flex-col h-full overflow-hidden border border-red-100 shadow-sm">
-                            <div class="p-3.5 bg-red-100 border-b border-red-200 font-bold text-red-800 text-xs tracking-wider flex justify-between items-center">
-                                <span>OVERDUE</span> 
-                                <span id="count-overdue" class="bg-red-200 px-2 py-0.5 rounded-full text-xs font-mono shadow-sm">0</span>
+
+                        <!-- OVERDUE -->
+                        <div class="bg-rose-50/60 rounded-2xl flex flex-col h-full overflow-hidden border border-rose-200/70 shadow-2xs">
+                            <div class="px-4 py-3 bg-white border-b border-rose-200/80 flex justify-between items-center">
+                                <div class="flex items-center gap-2">
+                                    <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                                    <span class="font-extrabold text-rose-800 text-xs tracking-wider uppercase">Overdue</span>
+                                </div>
+                                <span id="count-overdue" class="bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold">0</span>
                             </div>
                             <div id="col-overdue" class="kanban-col p-3 space-y-3 flex-1 overflow-y-auto custom-scrollbar" data-status="overdue"></div>
                         </div>
@@ -2927,89 +2981,171 @@
             });
         }
 
-        // FUNGSI RENDER PAPAN KANBAN TUGAS DENGAN FILTER TANGGAL
+               // FUNGSI RENDER PAPAN KANBAN TUGAS PRO (DAILY ACTIVITY)
         function setTaskFilterToday() {
             const todayD = new Date();
             const year = todayD.getFullYear();
             const month = String(todayD.getMonth() + 1).padStart(2, '0');
             const day = String(todayD.getDate()).padStart(2, '0');
-            document.getElementById('task-filter-date').value = `${year}-${month}-${day}`;
+            const el = document.getElementById('task-filter-date');
+            if (el) el.value = `${year}-${month}-${day}`;
             renderTasks();
+        }
+
+        function shiftTaskFilterDate(offsetDays) {
+            const el = document.getElementById('task-filter-date');
+            if (!el) return;
+            const base = el.value ? new Date(el.value + 'T00:00:00') : new Date();
+            base.setDate(base.getDate() + offsetDays);
+            const y = base.getFullYear();
+            const m = String(base.getMonth() + 1).padStart(2, '0');
+            const d = String(base.getDate()).padStart(2, '0');
+            el.value = `${y}-${m}-${d}`;
+            renderTasks();
+        }
+
+        function quickMoveTaskStatus(taskId, newStatus) {
+            const item = (appData.tasks || []).find(t => t.id === taskId);
+            if (!item || item.status === newStatus) return;
+            item.status = newStatus;
+            saveToServer('tasks', 'edit', item, () => {
+                renderTasks();
+                if (document.getElementById('stat-tasks')) renderDashboard();
+            });
         }
 
         function renderTasks() {
             const filterDateEl = document.getElementById('task-filter-date');
             const filterDate = filterDateEl ? filterDateEl.value : '';
-            
+            const searchQuery = (document.getElementById('task-search-input')?.value || '').trim().toLowerCase();
+
+            // Update judul hero sesuai tanggal terpilih
+            const heroTitle = document.getElementById('task-hero-title');
+            if (heroTitle) {
+                heroTitle.innerText = filterDate ? `Aktivitas • ${formatDate(filterDate)}` : 'Semua Aktivitas Harian';
+            }
+
             const daftarKategoriStatus = ['todo', 'progress', 'done', 'overdue'];
-            const seluruhTugasMentah = appData.tasks || [];
-            
-            const seluruhTugas = filterDate 
+            const seluruhTugasMentah = (appData.tasks || []).filter(t => t.status !== 'archived');
+
+            let seluruhTugas = filterDate
                 ? seluruhTugasMentah.filter(item => safeDate(item.deadline) === filterDate)
                 : seluruhTugasMentah;
-            
-            daftarKategoriStatus.forEach(statusKunci => {
-                const tugasTersaring = seluruhTugas.filter(item => item.status === statusKunci); 
-                document.getElementById(`count-${statusKunci}`).innerText = tugasTersaring.length; 
-                
-                let barisanHtml = '';
-                
-                tugasTersaring.forEach(itemTugas => {
-                    let warnaGaris = 'border-l-4 border-gray-400'; 
-                    if (statusKunci === 'progress') {
-                        warnaGaris = 'border-l-4 border-blue-500';
-                    } else if (statusKunci === 'done') {
-                        warnaGaris = 'border-l-4 border-green-500';
-                    } else if (statusKunci === 'overdue') {
-                        warnaGaris = 'border-l-4 border-red-500';
-                    }
 
-                    const deskripsiTeks = itemTugas.description || '';
-                    
-                    barisanHtml += `
-                        <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-200 cursor-grab ${warnaGaris} group flex flex-col justify-between" data-id="${itemTugas.id}">
-                            <div>
-                                <div class="flex justify-between items-start gap-2">
-                                    <h4 class="font-bold text-xs text-gray-800 leading-snug">${itemTugas.title}</h4>
-                                    <div class="hidden group-hover:flex space-x-1.5 flex-shrink-0 bg-gray-50 p-1 rounded">
-                                        <button onclick="editGeneric('tasks', '${itemTugas.id}')" class="text-blue-500 hover:text-blue-700 text-xs admin-only p-0.5 cursor-pointer" title="Edit Tugas"><i class="fas fa-edit"></i></button>
-                                        <button onclick="deleteGeneric('tasks', '${itemTugas.id}')" class="text-red-500 hover:text-red-700 text-xs admin-only p-0.5 cursor-pointer" title="Hapus"><i class="fas fa-trash"></i></button>
-                                    </div>
-                                </div>
-                                <div class="text-[11px] text-gray-600 mt-2 mb-3 whitespace-pre-wrap leading-relaxed font-medium bg-gray-50/50 p-2 rounded border border-gray-100">${deskripsiTeks}</div>
-                            </div>
-                            <div class="pt-2 border-t border-gray-100 text-[10px] font-bold text-gray-400 flex items-center justify-between">
-                                <span><i class="far fa-clock mr-1.5 text-primary/60 text-xs"></i>${formatDate(itemTugas.deadline)}</span>
-                            </div>
+            if (searchQuery) {
+                seluruhTugas = seluruhTugas.filter(item =>
+                    String(item.title || '').toLowerCase().includes(searchQuery) ||
+                    String(item.description || '').toLowerCase().includes(searchQuery)
+                );
+            }
+
+            // Hitung Progres Penyelesaian
+            const totalAktif = seluruhTugas.length;
+            const totalSelesai = seluruhTugas.filter(t => t.status === 'done').length;
+            const pctSelesai = totalAktif > 0 ? Math.round((totalSelesai / totalAktif) * 100) : 0;
+
+            const pctEl = document.getElementById('task-progress-pct');
+            const barEl = document.getElementById('task-progress-bar');
+            const subEl = document.getElementById('task-progress-sub');
+            if (pctEl) pctEl.innerText = pctSelesai + '%';
+            if (barEl) barEl.style.width = pctSelesai + '%';
+            if (subEl) subEl.innerText = `${totalSelesai} dari ${totalAktif} tugas selesai`;
+
+            daftarKategoriStatus.forEach(statusKunci => {
+                const tugasTersaring = seluruhTugas.filter(item => item.status === statusKunci);
+                document.getElementById(`count-${statusKunci}`).innerText = tugasTersaring.length;
+
+                let barisanHtml = '';
+
+                if (tugasTersaring.length === 0) {
+                    barisanHtml = `
+                        <div class="border-2 border-dashed border-gray-200/80 rounded-2xl p-6 text-center text-gray-400 text-xs font-medium bg-white/50">
+                            <i class="far fa-check-circle text-xl mb-1.5 block opacity-40"></i>
+                            Belum ada tugas
                         </div>
                     `;
-                });
-                
+                } else {
+                    tugasTersaring.forEach(itemTugas => {
+                        let accentBar = 'border-l-4 border-l-slate-400';
+                        if (statusKunci === 'progress') accentBar = 'border-l-4 border-l-blue-600';
+                        else if (statusKunci === 'done') accentBar = 'border-l-4 border-l-emerald-500 opacity-90';
+                        else if (statusKunci === 'overdue') accentBar = 'border-l-4 border-l-rose-500';
+
+                        // Pisahkan tag [Berulang: ...] agar tampil jadi badge rapi
+                        const rawDesc = String(itemTugas.description || '');
+                        const repeatMatch = rawDesc.match(/\[Berulang:\s*([^\]]+)\]/i);
+                        const repeatLabel = repeatMatch ? repeatMatch[1].trim() : '';
+                        const cleanDesc = rawDesc.replace(/\[Berulang:\s*[^\]]+\]/gi, '').trim();
+
+                        // Tombol pindah status cepat (enak dipakai di HP maupun Desktop)
+                        let quickBtnHtml = '';
+                        if (statusKunci === 'todo' || statusKunci === 'overdue') {
+                            quickBtnHtml = `<button onclick="quickMoveTaskStatus('${itemTugas.id}', 'progress')" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white text-[10px] font-extrabold transition cursor-pointer admin-only" title="Mulai Kerjakan"><i class="fas fa-play mr-1"></i>Mulai</button>`;
+                        } else if (statusKunci === 'progress') {
+                            quickBtnHtml = `<button onclick="quickMoveTaskStatus('${itemTugas.id}', 'done')" class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white text-[10px] font-extrabold transition cursor-pointer admin-only" title="Tandai Selesai"><i class="fas fa-check mr-1"></i>Selesai</button>`;
+                        } else if (statusKunci === 'done') {
+                            quickBtnHtml = `<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700 text-[10px] font-extrabold"><i class="fas fa-check-double mr-1"></i>Selesai</span>`;
+                        }
+
+                        barisanHtml += `
+                            <div class="bg-white p-4 rounded-2xl shadow-2xs hover:shadow-md border border-gray-200/90 hover:border-blue-300 cursor-grab transition-all ${accentBar} flex flex-col justify-between" data-id="${itemTugas.id}">
+                                <div>
+                                    <div class="flex justify-between items-start gap-2 mb-2">
+                                        <h4 class="font-extrabold text-sm ${statusKunci === 'done' ? 'line-through text-gray-400' : 'text-gray-800'} leading-snug">${itemTugas.title}</h4>
+                                        <div class="flex items-center gap-1 flex-shrink-0 admin-only">
+                                            <button onclick="editGeneric('tasks', '${itemTugas.id}')" class="w-6 h-6 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center text-[11px] transition cursor-pointer" title="Edit Tugas"><i class="fas fa-edit"></i></button>
+                                            <button onclick="deleteGeneric('tasks', '${itemTugas.id}')" class="w-6 h-6 rounded-lg bg-red-50 hover:bg-red-100 text-red-500 flex items-center justify-center text-[11px] transition cursor-pointer" title="Hapus"><i class="fas fa-trash"></i></button>
+                                        </div>
+                                    </div>
+
+                                    ${repeatLabel ? `
+                                        <div class="mb-2.5">
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">
+                                                <i class="fas fa-sync-alt text-[9px]"></i> ${repeatLabel}
+                                            </span>
+                                        </div>
+                                    ` : ''}
+
+                                    ${cleanDesc ? `
+                                        <div class="text-xs text-gray-600 mb-3 whitespace-pre-wrap leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-100">${cleanDesc}</div>
+                                    ` : ''}
+                                </div>
+
+                                <div class="pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
+                                    <span class="text-[11px] font-bold text-gray-400 flex items-center gap-1">
+                                        <i class="far fa-calendar-alt text-primary/60"></i>${formatDate(itemTugas.deadline)}
+                                    </span>
+                                    ${quickBtnHtml}
+                                </div>
+                            </div>
+                        `;
+                    });
+                }
+
                 document.getElementById(`col-${statusKunci}`).innerHTML = barisanHtml;
             });
-            
+
             const isAdminValid = (currentUser && currentUser.role === 'admin');
-            
             if (isAdminValid && sortables.length === 0) {
-                daftarKategoriStatus.forEach(statusKunci => { 
+                daftarKategoriStatus.forEach(statusKunci => {
                     const elemenKolom = document.getElementById(`col-${statusKunci}`);
-                    const instansiSortable = new Sortable(elemenKolom, { 
-                        group: 'shared', 
-                        animation: 150, 
-                        onEnd: function (eventObj) { 
+                    const instansiSortable = new Sortable(elemenKolom, {
+                        group: 'shared',
+                        animation: 150,
+                        onEnd: function (eventObj) {
                             const idTergeser = eventObj.item.dataset.id;
-                            const tugasTerkait = appData.tasks.find(item => item.id === idTergeser); 
+                            const tugasTerkait = appData.tasks.find(item => item.id === idTergeser);
                             const statusTujuan = eventObj.to.dataset.status;
-                            
-                            if (tugasTerkait && tugasTerkait.status !== statusTujuan) { 
-                                tugasTerkait.status = statusTujuan; 
-                                saveToServer('tasks', 'edit', tugasTerkait); 
-                            } 
-                        } 
+                            if (tugasTerkait && tugasTerkait.status !== statusTujuan) {
+                                tugasTerkait.status = statusTujuan;
+                                saveToServer('tasks', 'edit', tugasTerkait);
+                            }
+                        }
                     });
-                    sortables.push(instansiSortable); 
+                    sortables.push(instansiSortable);
                 });
             }
+            enforceRoles();
         }
 
         // FUNGSI PENGAMBIL HARI LIBUR NASIONAL
