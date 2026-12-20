@@ -193,6 +193,17 @@
         [contenteditable]:empty:before { content: attr(placeholder); color: #9ca3af; pointer-events: none; display: block; }
         #note-content ul { list-style-type: disc; padding-left: 1.5rem; }
 
+        /* Study Hub v3.1: Rich Text Spreadsheet & Docs Editor */
+        .sheet-cell ul, .docs-editor ul { list-style-type: disc !important; padding-left: 1.25rem !important; margin: 0.25rem 0; }
+        .sheet-cell ol, .docs-editor ol { list-style-type: decimal !important; padding-left: 1.25rem !important; margin: 0.25rem 0; }
+        .docs-editor h1 { font-size: 1.75rem; font-weight: 800; color: #0f172a; margin: 0.75rem 0 0.4rem; line-height: 1.3; }
+        .docs-editor h2 { font-size: 1.35rem; font-weight: 700; color: #1e293b; margin: 0.65rem 0 0.35rem; line-height: 1.35; }
+        .docs-editor h3 { font-size: 1.1rem; font-weight: 700; color: #334155; margin: 0.5rem 0 0.25rem; }
+        .docs-editor p { margin-bottom: 0.5rem; }
+        .docs-editor blockquote { border-left: 4px solid #3b82f6; padding-left: 1rem; color: #475569; font-style: italic; margin: 0.5rem 0; }
+        .sheet-cell:focus { background-color: #eff6ff !important; outline: 2px solid #3b82f6; outline-offset: -2px; }
+
+
         /* Anti-Blogger Override untuk Teks Sidebar */
         #sidebar a, #sidebar button { text-decoration: none !important; }
         #nav-menu .nav-item { color: #dbeafe !important; } 
@@ -3315,12 +3326,102 @@
             ); 
         }
 
-                // =========================================================
-        // MODUL STUDY HUB v3.0 (PROGRAM, DASHBOARD, SPREADSHEET & SUMMARY)
+                       // =========================================================
+        // MODUL STUDY HUB v3.1 (DASHBOARD BARU, SILENT SPREADSHEET, DOCS + PDF)
         // =========================================================
         let activeStudyProgramId = null;
         let activeStudyWorkspaceTab = 'schedule'; // 'schedule' | 'materials' | 'notes'
+        let activeStudyDocId = null;
+        let isStudyDocSidebarOpen = true;
         let studyMiniCalDate = new Date();
+        let studySaveTimers = {};
+
+        function getGreetingIndo() {
+            const hour = new Date().getHours();
+            if (hour >= 4 && hour < 11) return { text: 'Selamat Pagi', icon: '🌅' };
+            if (hour >= 11 && hour < 15) return { text: 'Selamat Siang', icon: '☀️' };
+            if (hour >= 15 && hour < 18) return { text: 'Selamat Sore', icon: '🌇' };
+            return { text: 'Selamat Malam', icon: '🌙' };
+        }
+
+        function startStudyLiveClock() {
+            const updateEl = () => {
+                const now = new Date();
+                const clockEl = document.getElementById('study-live-clock');
+                const dateEl = document.getElementById('study-live-date');
+                const greetEl = document.getElementById('study-live-greeting');
+                if (clockEl) {
+                    clockEl.innerText = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+                }
+                if (dateEl) {
+                    dateEl.innerText = now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+                }
+                if (greetEl) {
+                    const g = getGreetingIndo();
+                    const namaUser = (!currentUser || String(currentUser.username).toLowerCase() === 'admin') ? 'Satria' : currentUser.username;
+                    greetEl.innerText = `Halo ${namaUser}, ${g.text}! ${g.icon}`;
+                }
+            };
+            updateEl();
+            if (!window.studyClockInterval) {
+                window.studyClockInterval = setInterval(updateEl, 1000);
+            }
+        }
+
+        // SIMPAN DIAM-DIAM DI LATAR BELAKANG (TANPA LOADING OVERLAY DI DEPAN)
+        function saveStudySilent(sheetName, actionStr, dataObj, statusElId = 'spreadsheet-save-status') {
+            if (!appData[sheetName]) appData[sheetName] = [];
+
+            if (actionStr === 'add') {
+                if (!dataObj.id) dataObj.id = generateId();
+                appData[sheetName].push(dataObj);
+            } else if (actionStr === 'edit') {
+                const idx = appData[sheetName].findIndex(item => item.id === dataObj.id);
+                if (idx > -1) appData[sheetName][idx] = dataObj;
+            } else if (actionStr === 'delete') {
+                appData[sheetName] = appData[sheetName].filter(item => item.id !== dataObj.id);
+            }
+
+            sessionStorage.setItem('appData', JSON.stringify(appData));
+
+            const statusEl = document.getElementById(statusElId);
+            if (statusEl) {
+                statusEl.innerHTML = `<i class="fas fa-circle-notch fa-spin text-blue-500 mr-1"></i>Menyimpan di latar belakang...`;
+                statusEl.className = 'text-[11px] font-bold text-blue-600 flex items-center';
+            }
+
+            if (IS_PREVIEW) {
+                setTimeout(() => {
+                    if (statusEl) {
+                        statusEl.innerHTML = `<i class="fas fa-check-circle text-emerald-500 mr-1"></i>Tersimpan otomatis`;
+                        statusEl.className = 'text-[11px] font-bold text-emerald-600 flex items-center';
+                    }
+                }, 400);
+                return;
+            }
+
+            fetch(GAS_URL, {
+                method: 'POST',
+                body: JSON.stringify({
+                    action: 'mutate',
+                    sheet: sheetName,
+                    mutation: actionStr,
+                    data: dataObj
+                })
+            })
+            .then(() => {
+                if (statusEl) {
+                    statusEl.innerHTML = `<i class="fas fa-check-circle text-emerald-500 mr-1"></i>Tersimpan otomatis`;
+                    statusEl.className = 'text-[11px] font-bold text-emerald-600 flex items-center';
+                }
+            })
+            .catch(() => {
+                if (statusEl) {
+                    statusEl.innerHTML = `<i class="fas fa-exclamation-circle text-amber-500 mr-1"></i>Tersimpan lokal (cek koneksi)`;
+                    statusEl.className = 'text-[11px] font-bold text-amber-600 flex items-center';
+                }
+            });
+        }
 
         function getDaysUntilDate(targetDateStr) {
             if (!targetDateStr) return null;
@@ -3341,6 +3442,11 @@
             return { bg: 'bg-blue-100 text-blue-800 border-blue-200', icon: 'fa-book-open', label: cat || 'Umum' };
         }
 
+        function scrollStudyCards(direction) {
+            const track = document.getElementById('study-cards-track');
+            if (track) track.scrollBy({ left: direction * 360, behavior: 'smooth' });
+        }
+
         function setStudyTab(pilihanTabStr) {
             currentStudyTab = pilihanTabStr;
             renderStudySchedule();
@@ -3348,18 +3454,28 @@
 
         function setStudyWorkspaceTab(tabName) {
             activeStudyWorkspaceTab = tabName;
+            if (tabName === 'notes' && activeStudyProgramId) {
+                const progNotes = (appData.study_notes || [])
+                    .filter(n => n.program_id === activeStudyProgramId)
+                    .sort((a, b) => new Date(safeDate(b.date)) - new Date(safeDate(a.date)));
+                if (!activeStudyDocId || !progNotes.some(n => n.id === activeStudyDocId)) {
+                    activeStudyDocId = progNotes.length > 0 ? progNotes[0].id : null;
+                }
+            }
             renderStudySchedule();
         }
 
         function openStudyProgram(programId) {
             activeStudyProgramId = programId;
             activeStudyWorkspaceTab = 'schedule';
+            activeStudyDocId = null;
             currentStudyTab = 'active';
             renderStudySchedule();
         }
 
         function closeStudyProgram() {
             activeStudyProgramId = null;
+            activeStudyDocId = null;
             renderStudySchedule();
         }
 
@@ -3377,27 +3493,44 @@
                 renderStudyProgramWorkspace(container);
             } else {
                 renderStudyHubHome(container);
+                startStudyLiveClock();
             }
             enforceRoles();
         }
 
-        // 1. HALAMAN UTAMA STUDY HUB (BLANK STATE / DASHBOARD + CARDS)
+        // 1. HALAMAN DASHBOARD AWAL STUDY HUB (GREETING + JAM + COUNTDOWN + HORIZONTAL CARDS)
         function renderStudyHubHome(container) {
             const programs = appData.study_programs || [];
             const allSchedules = appData.study || [];
             const allMaterials = appData.study_materials || [];
             const allNotes = appData.study_notes || [];
 
-            // JIKA BELUM ADA PROGRAM BELAJAR -> BLANK STATE + TOMBOL (+)
+            const g = getGreetingIndo();
+            const namaUser = (!currentUser || String(currentUser.username).toLowerCase() === 'admin') ? 'Satria' : currentUser.username;
+
+            // JIKA BELUM ADA PROGRAM BELAJAR -> HERO GREETING + BLANK STATE + TOMBOL (+)
             if (programs.length === 0) {
                 container.innerHTML = `
-                    <div class="min-h-[68vh] flex flex-col items-center justify-center bg-white rounded-3xl border-2 border-dashed border-blue-200 p-8 md:p-14 text-center shadow-sm">
+                    <div class="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-900 rounded-3xl p-6 md:p-8 text-white shadow-xl mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 relative overflow-hidden">
+                        <div class="absolute -right-10 -top-10 w-56 h-56 bg-blue-500/20 rounded-full blur-3xl pointer-events-none"></div>
+                        <div class="relative z-10">
+                            <span class="text-[11px] font-bold uppercase tracking-widest text-blue-300">LifeSpace Study Hub</span>
+                            <h2 id="study-live-greeting" class="text-2xl md:text-3xl font-extrabold mt-1">Halo ${namaUser}, ${g.text}! ${g.icon}</h2>
+                            <p class="text-xs md:text-sm text-blue-200 mt-1">Siapkan rencana belajarmu hari ini agar target ujian makin dekat.</p>
+                        </div>
+                        <div class="relative z-10 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl px-5 py-3 text-left md:text-right w-full md:w-auto">
+                            <div id="study-live-clock" class="text-2xl md:text-3xl font-extrabold font-mono tracking-wider">00:00:00</div>
+                            <div id="study-live-date" class="text-xs text-blue-200 font-semibold mt-0.5">Memuat tanggal...</div>
+                        </div>
+                    </div>
+
+                    <div class="min-h-[52vh] flex flex-col items-center justify-center bg-white rounded-3xl border-2 border-dashed border-blue-200 p-8 md:p-14 text-center shadow-sm">
                         <div class="w-20 h-20 rounded-3xl bg-blue-50 text-primary flex items-center justify-center text-4xl mb-5 shadow-inner">
                             <i class="fas fa-graduation-cap"></i>
                         </div>
-                        <h3 class="text-2xl font-extrabold text-gray-800 mb-2">Mulai Perjalanan Belajarmu</h3>
+                        <h3 class="text-2xl font-extrabold text-gray-800 mb-2">Mau Belajar Apa Hari Ini?</h3>
                         <p class="text-sm text-gray-500 max-w-md mb-7 leading-relaxed">
-                            Belum ada program belajar yang dibuat. Klik tombol <strong>+</strong> di bawah untuk menambahkan target belajar seperti <strong>CPNS, Bahasa, Beasiswa</strong>, atau skill lainnya lengkap dengan jadwal, tabel materi spreadsheet, dan catatan harian.
+                            Klik tombol <strong>+</strong> di bawah untuk membuat ruang belajar barumu (seperti <strong>CPNS, Bahasa, Beasiswa</strong>, dll.) lengkap dengan jadwal, tabel materi spreadsheet, dan catatan ala Docs.
                         </p>
                         <button onclick="openStudyProgramModal()" class="w-16 h-16 rounded-full bg-primary hover:bg-blue-800 text-white text-2xl shadow-xl shadow-blue-600/30 transition transform hover:scale-110 flex items-center justify-center cursor-pointer admin-only" title="Tambah Program Belajar Baru">
                             <i class="fas fa-plus"></i>
@@ -3453,13 +3586,13 @@
                 `;
             }
 
-            // BANGUN CARDS PROGRAM BELAJAR
+            // BANGUN HORIZONTAL SCROLLABLE CARDS PROGRAM BELAJAR
             let cardsHtml = '';
             programs.forEach(prog => {
                 const badge = getStudyCategoryBadge(prog.category);
                 const daysLeft = getDaysUntilDate(prog.target_date);
                 const pct = Math.min(100, Math.max(0, Number(prog.progress_percent) || 0));
-                const progSchedules = allSchedules.filter(s => s.program_id === prog.id);
+                const progSchedules = allSchedules.filter(s => s.program_id === prog.id || (!s.program_id && s.category === prog.name));
                 const progMaterials = allMaterials.filter(m => m.program_id === prog.id);
                 const progNotes = allNotes.filter(n => n.program_id === prog.id);
 
@@ -3471,9 +3604,10 @@
                 }
 
                 cardsHtml += `
-                    <div onclick="openStudyProgram('${prog.id}')" class="bg-white rounded-2xl p-6 shadow-sm border border-gray-200 hover:border-primary hover:shadow-lg transition-all cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                    <div onclick="openStudyProgram('${prog.id}')" class="min-w-[295px] sm:min-w-[335px] max-w-[335px] flex-shrink-0 snap-start bg-white rounded-3xl p-6 shadow-sm border border-gray-200 hover:border-primary hover:shadow-xl transition-all cursor-pointer group flex flex-col justify-between relative overflow-hidden">
+                        <div class="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-blue-600 via-indigo-500 to-cyan-500"></div>
                         <div>
-                            <div class="flex justify-between items-start gap-2 mb-3">
+                            <div class="flex justify-between items-start gap-2 mb-3 pt-1">
                                 <span class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${badge.bg} inline-flex items-center gap-1.5">
                                     <i class="fas ${badge.icon}"></i> ${badge.label}
                                 </span>
@@ -3487,8 +3621,8 @@
                                 </div>
                             </div>
 
-                            <h4 class="text-lg font-extrabold text-gray-800 group-hover:text-primary transition leading-snug mb-1">${prog.name}</h4>
-                            ${prog.goal_detail ? `<p class="text-xs text-gray-500 font-medium mb-3 line-clamp-2"><i class="fas fa-bullseye text-primary/70 mr-1"></i>${prog.goal_detail}</p>` : '<div class="mb-3"></div>'}
+                            <h4 class="text-lg font-extrabold text-gray-800 group-hover:text-primary transition leading-snug mb-1 truncate" title="${prog.name}">${prog.name}</h4>
+                            ${prog.goal_detail ? `<p class="text-xs text-gray-500 font-medium mb-3 line-clamp-2 min-h-[2rem]"><i class="fas fa-bullseye text-primary/70 mr-1"></i>${prog.goal_detail}</p>` : '<div class="min-h-[2rem] mb-3"></div>'}
 
                             <div class="flex items-center justify-between gap-2 mb-4 flex-wrap">
                                 ${countdownBadge}
@@ -3496,8 +3630,8 @@
                             </div>
 
                             <div class="mb-4">
-                                <div class="flex justify-between text-xs font-bold mb-1">
-                                    <span class="text-gray-500">Pemahaman</span>
+                                <div class="flex justify-between text-xs font-bold mb-1.5">
+                                    <span class="text-gray-500">Progres Pemahaman</span>
                                     <span class="text-primary font-mono">${pct}%</span>
                                 </div>
                                 <div class="w-full bg-gray-100 rounded-full h-2.5 overflow-hidden">
@@ -3510,57 +3644,95 @@
                             <div class="flex items-center gap-3">
                                 <span title="Jadwal Belajar"><i class="far fa-calendar-check text-blue-500 mr-1"></i>${progSchedules.length}</span>
                                 <span title="Tabel Materi"><i class="fas fa-table text-emerald-500 mr-1"></i>${progMaterials.length}</span>
-                                <span title="Catatan Summary"><i class="fas fa-sticky-note text-amber-500 mr-1"></i>${progNotes.length}</span>
+                                <span title="Catatan Docs"><i class="fas fa-file-alt text-amber-500 mr-1"></i>${progNotes.length}</span>
                             </div>
-                            <span class="text-primary font-extrabold group-hover:translate-x-1 transition-transform">Buka Workspace &rarr;</span>
+                            <span class="text-primary font-extrabold group-hover:translate-x-1 transition-transform">Masuk &rarr;</span>
                         </div>
                     </div>
                 `;
             });
 
+            // KARTU TAMBAH CEPAT DI UJUNG SCROLL HORIZONTAL
+            cardsHtml += `
+                <div onclick="openStudyProgramModal()" class="min-w-[230px] max-w-[230px] flex-shrink-0 snap-start bg-blue-50/60 hover:bg-blue-50 rounded-3xl p-6 border-2 border-dashed border-blue-300 hover:border-primary transition-all cursor-pointer flex flex-col items-center justify-center text-center gap-3 admin-only">
+                    <div class="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center text-xl shadow-md">
+                        <i class="fas fa-plus"></i>
+                    </div>
+                    <div>
+                        <p class="font-extrabold text-sm text-primary">Tambah Belajar</p>
+                        <p class="text-[11px] text-gray-500 mt-0.5">Buat ruang belajar baru</p>
+                    </div>
+                </div>
+            `;
+
             container.innerHTML = `
-                <!-- DASHBOARD STUDY HUB -->
+                <!-- HERO GREETING + JAM REALTIME -->
+                <div class="bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-900 rounded-3xl p-6 md:p-7 text-white shadow-xl mb-6 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5 relative overflow-hidden">
+                    <div class="absolute -right-12 -top-12 w-64 h-64 bg-blue-500/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="absolute left-1/3 -bottom-16 w-64 h-64 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="relative z-10">
+                        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-blue-200 uppercase tracking-wider mb-2">
+                            <i class="fas fa-sparkles text-yellow-300"></i> Study Hub Dashboard
+                        </div>
+                        <h2 id="study-live-greeting" class="text-2xl sm:text-3xl font-extrabold tracking-tight leading-snug">Halo ${namaUser}, ${g.text}! ${g.icon}</h2>
+                        <p class="text-xs sm:text-sm text-blue-200 mt-1">Konsistensi kecil setiap hari membawa hasil besar di hari ujian.</p>
+                    </div>
+                    <div class="relative z-10 flex items-center gap-4 w-full lg:w-auto justify-between lg:justify-end">
+                        <div class="bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl px-5 py-3 text-left lg:text-right flex-1 lg:flex-none">
+                            <div id="study-live-clock" class="text-2xl sm:text-3xl font-extrabold font-mono tracking-wider text-white">00:00:00</div>
+                            <div id="study-live-date" class="text-[11px] sm:text-xs text-blue-200 font-semibold mt-0.5">Memuat tanggal...</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BARIS TENGAH: COUNTDOWN + STATISTIK + KALENDER MINI -->
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-8">
-                    <!-- KIRI: COUNTDOWN & STATISTIK -->
                     <div class="lg:col-span-7 flex flex-col gap-4">
-                        <div class="bg-gradient-to-r from-blue-900 via-primary to-indigo-700 rounded-2xl p-6 text-white shadow-lg relative overflow-hidden flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                            <div class="relative z-10">
-                                <span class="text-[11px] font-bold uppercase tracking-widest bg-white/20 px-3 py-1 rounded-full">Countdown Ujian Terdekat</span>
-                                ${nearestExam ? `
-                                    <h3 class="text-2xl font-extrabold mt-2 leading-tight">${nearestExam.name}</h3>
-                                    <p class="text-xs text-blue-100 mt-1">${nearestExam.goal_detail || nearestExam.category} • Target: ${formatDate(nearestExam.target_date)}</p>
-                                ` : `
-                                    <h3 class="text-xl font-extrabold mt-2">Belum Ada Target Ujian Terdekat</h3>
-                                    <p class="text-xs text-blue-100 mt-1">Atur tanggal target ujian pada program belajarmu agar countdown aktif.</p>
-                                `}
+                        <!-- COUNTDOWN UJIAN TERDEKAT -->
+                        <div class="bg-white rounded-3xl p-5 border border-gray-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 relative overflow-hidden">
+                            <div class="flex items-start gap-4">
+                                <div class="w-12 h-12 rounded-2xl bg-red-50 text-red-600 border border-red-100 flex items-center justify-center text-xl flex-shrink-0">
+                                    <i class="fas fa-fire"></i>
+                                </div>
+                                <div>
+                                    <span class="text-[10px] font-extrabold uppercase tracking-widest text-red-600 bg-red-50 px-2.5 py-0.5 rounded-full">Countdown Ujian Terdekat</span>
+                                    ${nearestExam ? `
+                                        <h3 class="text-lg font-extrabold text-gray-800 mt-1 leading-tight">${nearestExam.name}</h3>
+                                        <p class="text-xs text-gray-500 mt-0.5">${nearestExam.goal_detail || nearestExam.category} • Target: <strong>${formatDate(nearestExam.target_date)}</strong></p>
+                                    ` : `
+                                        <h3 class="text-base font-extrabold text-gray-800 mt-1">Belum Ada Target Ujian Terdekat</h3>
+                                        <p class="text-xs text-gray-500 mt-0.5">Tambahkan tanggal ujian pada program belajarmu agar countdown aktif.</p>
+                                    `}
+                                </div>
                             </div>
-                            <div class="bg-white/15 backdrop-blur-sm border border-white/25 rounded-2xl px-5 py-3 text-center flex-shrink-0 min-w-[120px]">
-                                <div class="text-3xl font-extrabold font-mono">${nearestExam ? (nearestExam.daysLeft === 0 ? 'HARI INI' : 'H-' + nearestExam.daysLeft) : '-'}</div>
-                                <div class="text-[10px] uppercase tracking-wider text-blue-200 font-bold mt-0.5">${nearestExam ? 'Menuju Ujian' : 'Countdown'}</div>
+                            <div class="bg-gradient-to-br from-blue-700 to-indigo-700 text-white rounded-2xl px-5 py-3 text-center flex-shrink-0 min-w-[115px] w-full sm:w-auto shadow-md">
+                                <div class="text-2xl font-extrabold font-mono">${nearestExam ? (nearestExam.daysLeft === 0 ? 'HARI INI' : 'H-' + nearestExam.daysLeft) : '-'}</div>
+                                <div class="text-[10px] uppercase tracking-wider text-blue-200 font-bold">Menuju Ujian</div>
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-3 gap-3">
-                            <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+                        <!-- 3 STATISTIK PROGRES -->
+                        <div class="grid grid-cols-3 gap-3 flex-1">
+                            <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
                                 <p class="text-[11px] text-gray-500 font-bold uppercase">Rata-rata Progres</p>
-                                <p class="text-2xl font-extrabold text-primary font-mono mt-1">${avgProgress}%</p>
-                                <p class="text-[11px] text-gray-400 mt-0.5">${programs.length} Program Aktif</p>
+                                <p class="text-2xl sm:text-3xl font-extrabold text-primary font-mono my-1">${avgProgress}%</p>
+                                <p class="text-[11px] text-gray-400 font-semibold">${programs.length} Program Aktif</p>
                             </div>
-                            <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+                            <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
                                 <p class="text-[11px] text-gray-500 font-bold uppercase">Sesi Selesai</p>
-                                <p class="text-2xl font-extrabold text-emerald-600 font-mono mt-1">${totalSesiSelesai}</p>
-                                <p class="text-[11px] text-gray-400 mt-0.5">dari ${allSchedules.length} Jadwal</p>
+                                <p class="text-2xl sm:text-3xl font-extrabold text-emerald-600 font-mono my-1">${totalSesiSelesai}</p>
+                                <p class="text-[11px] text-gray-400 font-semibold">dari ${allSchedules.length} Jadwal</p>
                             </div>
-                            <div class="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+                            <div class="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
                                 <p class="text-[11px] text-gray-500 font-bold uppercase">Materi Dikuasai</p>
-                                <p class="text-2xl font-extrabold text-amber-600 font-mono mt-1">${totalMateriKuasai}</p>
-                                <p class="text-[11px] text-gray-400 mt-0.5">dari ${allMaterials.length} Materi</p>
+                                <p class="text-2xl sm:text-3xl font-extrabold text-amber-600 font-mono my-1">${totalMateriKuasai}</p>
+                                <p class="text-[11px] text-gray-400 font-semibold">dari ${allMaterials.length} Materi</p>
                             </div>
                         </div>
                     </div>
 
                     <!-- KANAN: KALENDER BELAJAR MINI -->
-                    <div class="lg:col-span-5 bg-white rounded-2xl p-5 border border-gray-100 shadow-sm flex flex-col justify-between">
+                    <div class="lg:col-span-5 bg-white rounded-3xl p-5 border border-gray-200 shadow-sm flex flex-col justify-between">
                         <div class="flex items-center justify-between mb-3">
                             <h4 class="font-extrabold text-sm text-gray-800"><i class="far fa-calendar-alt text-primary mr-1.5"></i>Kalender Belajar • ${monthLabel}</h4>
                             <div class="flex gap-1">
@@ -3579,18 +3751,26 @@
                     </div>
                 </div>
 
-                <!-- HEADER DAFTAR PROGRAM BELAJAR + TOMBOL (+) -->
-                <div class="flex justify-between items-center mb-5 flex-wrap gap-3">
+                <!-- BARIS BAWAH: CAROUSEL HORIZONTAL CARD BELAJAR -->
+                <div class="flex justify-between items-center mb-4 flex-wrap gap-3">
                     <div>
-                        <h3 class="text-xl font-extrabold text-gray-800">Program Belajar Saya (${programs.length})</h3>
-                        <p class="text-xs text-gray-500">Klik kartu untuk membuka jadwal harian, tabel materi spreadsheet, dan catatan belajar.</p>
+                        <h3 class="text-xl font-extrabold text-gray-800">Ruang Belajar Saya (${programs.length})</h3>
+                        <p class="text-xs text-gray-500">Geser ke samping dan klik kartu untuk masuk ke workspace belajar.</p>
                     </div>
-                    <button onclick="openStudyProgramModal()" class="bg-primary hover:bg-blue-800 text-white px-5 py-2.5 rounded-xl font-bold text-sm shadow-md transition flex items-center gap-2 cursor-pointer admin-only">
-                        <i class="fas fa-plus"></i> Tambah Pembelajaran
-                    </button>
+                    <div class="flex items-center gap-2">
+                        <button onclick="scrollStudyCards(-1)" class="w-9 h-9 rounded-xl bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 flex items-center justify-center shadow-2xs cursor-pointer" title="Geser Kiri">
+                            <i class="fas fa-chevron-left text-xs"></i>
+                        </button>
+                        <button onclick="scrollStudyCards(1)" class="w-9 h-9 rounded-xl bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 flex items-center justify-center shadow-2xs cursor-pointer" title="Geser Kanan">
+                            <i class="fas fa-chevron-right text-xs"></i>
+                        </button>
+                        <button onclick="openStudyProgramModal()" class="bg-primary hover:bg-blue-800 text-white px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer admin-only ml-1">
+                            <i class="fas fa-plus"></i> Tambah Pembelajaran
+                        </button>
+                    </div>
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div id="study-cards-track" class="flex gap-5 overflow-x-auto pb-4 snap-x snap-mandatory scroll-smooth custom-scrollbar">
                     ${cardsHtml}
                 </div>
             `;
@@ -3607,7 +3787,7 @@
             if (cat === 'CPNS') {
                 detailBox.classList.remove('hide');
                 detailLabel.innerText = 'Nama Formasi & Instansi Target CPNS *';
-                detailInput.placeholder = 'Contoh: Analis Kebijakan Ahli Pertama - Kemendikbud';
+                detailInput.placeholder = 'Contoh: Arsiparis Ahli Pertama - Kementerian Kehutanan';
                 detailInput.required = true;
                 dateLabel.innerText = 'Tanggal Target Ujian CPNS (SKD/SKB)';
             } else if (cat === 'Beasiswa') {
@@ -3685,6 +3865,7 @@
 
             handleStudyCatChange();
 
+            document.getElementById('modal-save-btn').classList.remove('hide');
             document.getElementById('modal-save-btn').onclick = () => {
                 const form = document.getElementById('study-program-form');
                 if (!form.checkValidity()) { form.reportValidity(); return; }
@@ -3727,14 +3908,14 @@
             } else if (activeStudyWorkspaceTab === 'materials') {
                 tabContentHtml = buildStudyWorkspaceMaterialsHtml(prog);
             } else {
-                tabContentHtml = buildStudyWorkspaceNotesHtml(prog);
+                tabContentHtml = buildStudyWorkspaceNotesDocsHtml(prog);
             }
 
             container.innerHTML = `
                 <!-- TOMBOL KEMBALI -->
                 <div class="mb-4 flex items-center justify-between flex-wrap gap-2">
                     <button onclick="closeStudyProgram()" class="px-4 py-2 bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 font-bold text-xs rounded-xl shadow-2xs transition flex items-center gap-2 cursor-pointer">
-                        <i class="fas fa-arrow-left text-primary"></i> Kembali ke Daftar Program Belajar
+                        <i class="fas fa-arrow-left text-primary"></i> Kembali ke Dashboard Belajar
                     </button>
                     <button onclick="openStudyProgramModal('${prog.id}')" class="px-4 py-2 bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-bold text-xs rounded-xl transition cursor-pointer admin-only">
                         <i class="fas fa-cog mr-1"></i> Edit Info Program
@@ -3742,22 +3923,22 @@
                 </div>
 
                 <!-- HEADER BANNER PROGRAM -->
-                <div class="bg-gradient-to-r from-blue-900 via-primary to-indigo-800 rounded-2xl p-6 text-white shadow-lg mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div class="bg-gradient-to-r from-blue-900 via-primary to-indigo-800 rounded-2xl p-5 md:p-6 text-white shadow-lg mb-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                     <div>
-                        <div class="flex items-center gap-2 mb-2 flex-wrap">
-                            <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-extrabold uppercase tracking-wider">${badge.label}</span>
-                            <span class="px-2.5 py-0.5 rounded-full bg-yellow-400/20 text-yellow-200 border border-yellow-300/30 text-xs font-bold">${prog.understanding_status || 'Belum Mulai'}</span>
+                        <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+                            <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-[11px] font-extrabold uppercase tracking-wider">${badge.label}</span>
+                            <span class="px-2.5 py-0.5 rounded-full bg-yellow-400/20 text-yellow-200 border border-yellow-300/30 text-[11px] font-bold">${prog.understanding_status || 'Belum Mulai'}</span>
                         </div>
                         <h2 class="text-2xl md:text-3xl font-extrabold leading-tight">${prog.name}</h2>
-                        ${prog.goal_detail ? `<p class="text-sm text-blue-100 mt-1"><i class="fas fa-bullseye mr-1.5"></i>${prog.goal_detail}</p>` : ''}
-                        <p class="text-xs text-blue-200 mt-1"><i class="far fa-calendar-alt mr-1.5"></i>Target Selesai / Ujian: <strong>${formatDate(prog.target_date)}</strong></p>
+                        ${prog.goal_detail ? `<p class="text-xs md:text-sm text-blue-100 mt-1"><i class="fas fa-bullseye mr-1.5"></i>${prog.goal_detail}</p>` : ''}
+                        <p class="text-xs text-blue-200 mt-1"><i class="far fa-calendar-alt mr-1.5"></i>Target Ujian / Selesai: <strong>${formatDate(prog.target_date)}</strong></p>
                     </div>
                     <div class="flex items-center gap-3 w-full md:w-auto">
-                        <div class="bg-white/15 border border-white/25 rounded-2xl px-4 py-3 text-center flex-1 md:flex-none min-w-[110px]">
+                        <div class="bg-white/15 border border-white/25 rounded-2xl px-4 py-2.5 text-center flex-1 md:flex-none min-w-[105px]">
                             <div class="text-2xl font-extrabold font-mono">${daysLeft !== null ? (daysLeft > 0 ? 'H-' + daysLeft : (daysLeft === 0 ? 'HARI INI' : 'SELESAI')) : '-'}</div>
                             <div class="text-[10px] text-blue-200 uppercase font-bold">Countdown</div>
                         </div>
-                        <div class="bg-white/15 border border-white/25 rounded-2xl px-4 py-3 text-center flex-1 md:flex-none min-w-[110px]">
+                        <div class="bg-white/15 border border-white/25 rounded-2xl px-4 py-2.5 text-center flex-1 md:flex-none min-w-[105px]">
                             <div class="text-2xl font-extrabold font-mono">${pct}%</div>
                             <div class="text-[10px] text-blue-200 uppercase font-bold">Pemahaman</div>
                         </div>
@@ -3773,7 +3954,7 @@
                         <i class="fas fa-table"></i> Tabel Materi (Spreadsheet)
                     </button>
                     <button onclick="setStudyWorkspaceTab('notes')" class="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl text-xs md:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 ${activeStudyWorkspaceTab === 'notes' ? 'bg-primary text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}">
-                        <i class="fas fa-book-open"></i> Catatan &amp; Summary
+                        <i class="fas fa-file-alt"></i> Catatan Summary (Docs)
                     </button>
                 </div>
 
@@ -3781,7 +3962,9 @@
             `;
         }
 
-        // TAB 1: JADWAL BELAJAR DI DALAM PROGRAM
+        // =========================================================
+        // TAB 1: JADWAL BELAJAR (DENGAN MODAL MANDIRI ANTI-BUG)
+        // =========================================================
         function buildStudyWorkspaceScheduleHtml(prog) {
             const allSchedules = (appData.study || []).filter(s => s.program_id === prog.id || (!s.program_id && s.category === prog.name));
             const filtered = allSchedules
@@ -3809,7 +3992,7 @@
                         <td class="p-4 text-xs text-gray-600 max-w-xs">${item.notes || '-'}</td>
                         <td class="p-4 text-center whitespace-nowrap admin-only">
                             ${item.status !== 'Selesai' ? `<button onclick="quickFinishStudy('${item.id}')" class="text-emerald-600 hover:bg-emerald-100 bg-emerald-50 p-1.5 rounded-lg mx-0.5 transition cursor-pointer" title="Tandai Selesai"><i class="fas fa-check text-xs"></i></button>` : ''}
-                            <button onclick="editGeneric('study', '${item.id}')" class="text-blue-600 hover:bg-blue-100 bg-blue-50 p-1.5 rounded-lg mx-0.5 transition cursor-pointer" title="Edit"><i class="fas fa-edit text-xs"></i></button>
+                            <button onclick="openStudyScheduleModal('${item.id}')" class="text-blue-600 hover:bg-blue-100 bg-blue-50 p-1.5 rounded-lg mx-0.5 transition cursor-pointer" title="Edit"><i class="fas fa-edit text-xs"></i></button>
                             <button onclick="deleteGeneric('study', '${item.id}')" class="text-red-600 hover:bg-red-100 bg-red-50 p-1.5 rounded-lg mx-0.5 transition cursor-pointer" title="Hapus"><i class="fas fa-trash text-xs"></i></button>
                         </td>
                     </tr>
@@ -3826,8 +4009,8 @@
                         <button onclick="setStudyTab('active')" class="px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currentStudyTab === 'active' ? 'bg-white text-primary shadow-sm' : 'text-gray-500'}">Jadwal Aktif</button>
                         <button onclick="setStudyTab('history')" class="px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${currentStudyTab === 'history' ? 'bg-white text-primary shadow-sm' : 'text-gray-500'}">Riwayat Selesai</button>
                     </div>
-                    <button onclick="openGenericModal('study')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
-                        <i class="fas fa-plus mr-1.5"></i>Tambah Jadwal (Bisa Berulang)
+                    <button onclick="openStudyScheduleModal()" class="bg-primary hover:bg-blue-800 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only flex items-center gap-1.5">
+                        <i class="fas fa-plus"></i> Tambah Jadwal (Bisa Berulang)
                     </button>
                 </div>
                 <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
@@ -3851,14 +4034,142 @@
             `;
         }
 
+        function openStudyScheduleModal(scheduleId = null) {
+            const prog = (appData.study_programs || []).find(p => p.id === activeStudyProgramId) || {};
+            const item = scheduleId ? (appData.study || []).find(s => s.id === scheduleId) : {};
+            const todayStr = new Date().toISOString().split('T')[0];
+
+            document.getElementById('modal-title').innerText = scheduleId ? 'Edit Jadwal Belajar' : `Tambah Jadwal • ${prog.name || 'Belajar'}`;
+            document.getElementById('modal-body').innerHTML = `
+                <form id="study-schedule-modal-form" class="space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Tanggal Belajar *</label>
+                            <input type="date" id="ss-date" value="${safeDate(item.date) || todayStr}" required class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Alokasi Waktu</label>
+                            <input type="text" id="ss-time" value="${item.time || ''}" placeholder="Contoh: 08:00 - 09:30" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Hari Ini Belajar Apa? (Materi) *</label>
+                        <input type="text" id="ss-subject" value="${item.subject || ''}" required placeholder="Contoh: TWK Pilar Negara & Latihan 30 Soal" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Dimana Belajarnya?</label>
+                            <input type="text" id="ss-location" value="${item.location || ''}" placeholder="Contoh: Kamar, Perpus, Kafe, YouTube" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Status Sesi</label>
+                            <select id="ss-status" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold bg-white outline-none focus:ring-2 focus:ring-primary cursor-pointer">
+                                ${['Belum', 'Sedang', 'Selesai'].map(st => `<option value="${st}" ${(item.status || 'Belum') === st ? 'selected' : ''}>${st}</option>`).join('')}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Catatan Singkat Sesi</label>
+                        <textarea id="ss-notes" rows="2" placeholder="Target soal atau hal yang harus disiapkan..." class="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-primary">${item.notes || ''}</textarea>
+                    </div>
+
+                    <div class="p-4 rounded-2xl bg-blue-50/80 border border-blue-200 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs font-extrabold text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
+                                <i class="fas fa-sync-alt text-primary"></i> Pengaturan Berulang
+                            </label>
+                            <span class="text-[10px] font-bold bg-blue-100 text-primary px-2 py-0.5 rounded-full">Otomatis</span>
+                        </div>
+                        <select id="repeat-freq-select" onchange="handleRepeatFreqChange()" class="w-full p-2.5 bg-white border border-blue-200 rounded-xl text-sm font-bold text-gray-800 outline-none cursor-pointer">
+                            <option value="none">Tidak Berulang (Hanya 1 Kali)</option>
+                            <option value="daily">Setiap Hari (Harian)</option>
+                            <option value="weekly">Setiap Minggu (Mingguan)</option>
+                            <option value="monthly">Setiap Bulan (Bulanan)</option>
+                            <option value="yearly">Setiap Tahun (Tahunan)</option>
+                        </select>
+                        <div id="repeat-duration-options" class="hide space-y-3 pt-2 border-t border-blue-200/60">
+                            <select id="repeat-duration-select" onchange="handleRepeatDurationChange()" class="w-full p-2.5 bg-white border border-blue-200 rounded-xl text-sm font-bold text-gray-800 outline-none cursor-pointer">
+                                <option value="forever">Berulang Selamanya (Otomatis Terjadwal)</option>
+                                <option value="until">Sampai Tanggal Tertentu</option>
+                            </select>
+                            <div id="repeat-until-date-box" class="hide">
+                                <label class="block text-xs font-bold text-red-600 mb-1">Tanggal Berakhir Pengulangan *</label>
+                                <input type="date" id="repeat-until-date-input" class="w-full p-2.5 bg-white border border-red-300 rounded-xl text-sm font-semibold outline-none">
+                            </div>
+                            <p id="repeat-forever-info" class="text-[11px] text-blue-800 bg-white/90 p-2.5 rounded-xl border border-blue-100">
+                                <i class="fas fa-info-circle mr-1 text-primary"></i>Mode Selamanya otomatis menjadwalkan 90 hari (Harian) / 52 minggu (Mingguan) ke depan.
+                            </p>
+                        </div>
+                    </div>
+                </form>
+            `;
+
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('study-schedule-modal-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+
+                const dateVal = document.getElementById('ss-date').value;
+                const baseObj = {
+                    id: scheduleId || generateId(),
+                    date: dateVal,
+                    day: getDayNameIndo(dateVal),
+                    time: document.getElementById('ss-time').value.trim(),
+                    subject: document.getElementById('ss-subject').value.trim(),
+                    location: document.getElementById('ss-location').value.trim(),
+                    category: prog.name || 'Umum',
+                    program_id: activeStudyProgramId || '',
+                    status: document.getElementById('ss-status').value,
+                    notes: document.getElementById('ss-notes').value.trim()
+                };
+
+                const freq = document.getElementById('repeat-freq-select').value;
+                const dur = document.getElementById('repeat-duration-select').value;
+                const until = document.getElementById('repeat-until-date-input').value;
+
+                if (freq !== 'none') {
+                    if (dur === 'until' && (!until || safeDate(until) < safeDate(dateVal))) {
+                        showAlert('Tanggal Tidak Valid', 'Tanggal akhir harus lebih besar atau sama dengan tanggal mulai.', 'error');
+                        return;
+                    }
+                    const dates = generateRecurringDates(dateVal, freq, dur, until);
+                    const items = dates.map((tgl, idx) => ({
+                        ...baseObj,
+                        id: (idx === 0 && scheduleId) ? scheduleId : generateId(),
+                        date: tgl,
+                        day: getDayNameIndo(tgl)
+                    }));
+                    if (scheduleId && appData.study) {
+                        appData.study = appData.study.filter(x => x.id !== scheduleId);
+                    }
+                    saveMassToServer('study', items, `Berhasil menambahkan ${items.length} jadwal belajar berulang!`);
+                    return;
+                }
+
+                saveToServer('study', scheduleId ? 'edit' : 'add', baseObj);
+            };
+
+            openModal();
+        }
+
         function quickFinishStudy(studyId) {
             const item = (appData.study || []).find(s => s.id === studyId);
             if (!item) return;
             item.status = 'Selesai';
-            saveToServer('study', 'edit', item, () => renderStudySchedule());
+            saveStudySilent('study', 'edit', item);
+            renderStudySchedule();
         }
 
-        // TAB 2: TABEL MATERI ALA SPREADSHEET (INLINE EDITING)
+        // =========================================================
+        // TAB 2: TABEL MATERI SPREADSHEET (SILENT SAVE + RICH TEXT)
+        // =========================================================
+        function execSheetCmd(cmd) {
+            document.execCommand(cmd, false, null);
+        }
+
         function buildStudyWorkspaceMaterialsHtml(prog) {
             const materials = (appData.study_materials || []).filter(m => m.program_id === prog.id);
 
@@ -3870,32 +4181,32 @@
                 else if (st === 'Dipahami Sebagian') stColor = 'bg-amber-100 text-amber-800';
 
                 rowsHtml += `
-                    <tr class="border-b border-gray-200 hover:bg-blue-50/30 transition group" data-mat-id="${m.id}">
-                        <td class="p-2 text-center text-xs font-mono font-bold text-gray-400 border-r border-gray-200 bg-gray-50/70 w-10">${idx + 1}</td>
-                        <td class="p-0 border-r border-gray-200 min-w-[160px]">
-                            <input type="text" value="${(m.topic || '').replace(/"/g, '&quot;')}" onchange="saveMaterialCell('${m.id}', 'topic', this.value)" placeholder="Bab / Topik..." class="w-full h-full px-3 py-2.5 text-xs font-bold text-gray-800 bg-transparent focus:bg-blue-50 outline-none">
+                    <tr class="border-b border-gray-200 hover:bg-blue-50/20 transition align-top" data-mat-id="${m.id}">
+                        <td class="p-2.5 text-center text-xs font-mono font-bold text-gray-400 border-r border-gray-200 bg-gray-50/80 w-10">${idx + 1}</td>
+                        <td class="p-0 border-r border-gray-200 min-w-[180px]">
+                            <div contenteditable="true" oninput="queueSaveMaterialCell('${m.id}', 'topic', this.innerHTML)" onblur="flushSaveMaterialCell('${m.id}', 'topic', this.innerHTML)" placeholder="Ketik topik / bab..." class="sheet-cell w-full min-h-[42px] px-3 py-2 text-xs font-bold text-gray-800 whitespace-pre-wrap break-words outline-none">${m.topic || ''}</div>
                         </td>
-                        <td class="p-0 border-r border-gray-200 min-w-[200px]">
-                            <input type="text" value="${(m.subtopic || '').replace(/"/g, '&quot;')}" onchange="saveMaterialCell('${m.id}', 'subtopic', this.value)" placeholder="Rincian sub-materi..." class="w-full h-full px-3 py-2.5 text-xs text-gray-700 bg-transparent focus:bg-blue-50 outline-none">
+                        <td class="p-0 border-r border-gray-200 min-w-[230px]">
+                            <div contenteditable="true" oninput="queueSaveMaterialCell('${m.id}', 'subtopic', this.innerHTML)" onblur="flushSaveMaterialCell('${m.id}', 'subtopic', this.innerHTML)" placeholder="Enter untuk baris baru..." class="sheet-cell w-full min-h-[42px] px-3 py-2 text-xs text-gray-700 whitespace-pre-wrap break-words outline-none">${m.subtopic || ''}</div>
                         </td>
-                        <td class="p-0 border-r border-gray-200 min-w-[160px]">
-                            <input type="text" value="${(m.source_link || '').replace(/"/g, '&quot;')}" onchange="saveMaterialCell('${m.id}', 'source_link', this.value)" placeholder="Buku / Link YouTube / Modul..." class="w-full h-full px-3 py-2.5 text-xs text-blue-600 bg-transparent focus:bg-blue-50 outline-none">
+                        <td class="p-0 border-r border-gray-200 min-w-[170px]">
+                            <div contenteditable="true" oninput="queueSaveMaterialCell('${m.id}', 'source_link', this.innerHTML)" onblur="flushSaveMaterialCell('${m.id}', 'source_link', this.innerHTML)" placeholder="Buku / Link / Modul..." class="sheet-cell w-full min-h-[42px] px-3 py-2 text-xs text-blue-700 whitespace-pre-wrap break-words outline-none">${m.source_link || ''}</div>
                         </td>
-                        <td class="p-1.5 border-r border-gray-200 min-w-[140px]">
-                            <select onchange="saveMaterialCell('${m.id}', 'mastery_status', this.value)" class="w-full px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer ${stColor}">
+                        <td class="p-1.5 border-r border-gray-200 min-w-[145px]">
+                            <select onchange="saveMaterialStatusCell('${m.id}', this)" class="w-full px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer ${stColor}">
                                 <option value="Belum" ${st === 'Belum' ? 'selected' : ''}>Belum</option>
                                 <option value="Dipahami Sebagian" ${st === 'Dipahami Sebagian' ? 'selected' : ''}>Dipahami Sebagian</option>
                                 <option value="Kuasai" ${st === 'Kuasai' ? 'selected' : ''}>Kuasai</option>
                             </select>
                         </td>
-                        <td class="p-0 border-r border-gray-200 min-w-[130px]">
-                            <input type="date" value="${safeDate(m.target_date)}" onchange="saveMaterialCell('${m.id}', 'target_date', this.value)" class="w-full h-full px-2 py-2 text-xs text-gray-600 bg-transparent focus:bg-blue-50 outline-none">
+                        <td class="p-1 border-r border-gray-200 min-w-[130px]">
+                            <input type="date" value="${safeDate(m.target_date)}" onchange="flushSaveMaterialCell('${m.id}', 'target_date', this.value)" class="w-full px-2 py-1.5 text-xs text-gray-600 bg-transparent focus:bg-blue-50 rounded outline-none">
                         </td>
-                        <td class="p-0 border-r border-gray-200 min-w-[180px]">
-                            <input type="text" value="${(m.notes || '').replace(/"/g, '&quot;')}" onchange="saveMaterialCell('${m.id}', 'notes', this.value)" placeholder="Catatan materi..." class="w-full h-full px-3 py-2.5 text-xs text-gray-600 bg-transparent focus:bg-blue-50 outline-none">
+                        <td class="p-0 border-r border-gray-200 min-w-[200px]">
+                            <div contenteditable="true" oninput="queueSaveMaterialCell('${m.id}', 'notes', this.innerHTML)" onblur="flushSaveMaterialCell('${m.id}', 'notes', this.innerHTML)" placeholder="Catatan materi..." class="sheet-cell w-full min-h-[42px] px-3 py-2 text-xs text-gray-600 whitespace-pre-wrap break-words outline-none">${m.notes || ''}</div>
                         </td>
                         <td class="p-2 text-center w-12 admin-only">
-                            <button onclick="deleteMaterialRow('${m.id}')" class="text-red-400 hover:text-red-600 p-1 cursor-pointer" title="Hapus Baris"><i class="fas fa-trash text-xs"></i></button>
+                            <button onclick="deleteMaterialRow('${m.id}')" class="text-red-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition cursor-pointer" title="Hapus Baris"><i class="fas fa-trash text-xs"></i></button>
                         </td>
                     </tr>
                 `;
@@ -3906,20 +4217,32 @@
             }
 
             return `
-                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
-                    <div>
-                        <h4 class="font-extrabold text-gray-800 text-sm">Spreadsheet Materi (${materials.length} Baris)</h4>
-                        <p class="text-[11px] text-gray-500">Klik langsung di sel mana saja untuk mengetik — perubahan otomatis tersimpan ke Google Sheets!</p>
+                <!-- TOOLBAR SPREADSHEET ALA EXCEL/SHEETS -->
+                <div class="bg-white rounded-2xl border border-gray-200 shadow-sm p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-1 flex-wrap">
+                        <span class="text-[11px] font-extrabold text-gray-400 uppercase mr-1.5 pl-1">Format Sel:</span>
+                        <button onmousedown="event.preventDefault(); execSheetCmd('bold')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs flex items-center justify-center border border-gray-200 cursor-pointer" title="Tebal (Ctrl+B)"><i class="fas fa-bold"></i></button>
+                        <button onmousedown="event.preventDefault(); execSheetCmd('italic')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs flex items-center justify-center border border-gray-200 cursor-pointer" title="Miring (Ctrl+I)"><i class="fas fa-italic"></i></button>
+                        <button onmousedown="event.preventDefault(); execSheetCmd('underline')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs flex items-center justify-center border border-gray-200 cursor-pointer" title="Garis Bawah (Ctrl+U)"><i class="fas fa-underline"></i></button>
+                        <div class="w-px h-5 bg-gray-200 mx-1"></div>
+                        <button onmousedown="event.preventDefault(); execSheetCmd('insertOrderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs flex items-center justify-center border border-gray-200 cursor-pointer" title="Penomoran (1, 2, 3)"><i class="fas fa-list-ol"></i></button>
+                        <button onmousedown="event.preventDefault(); execSheetCmd('insertUnorderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs flex items-center justify-center border border-gray-200 cursor-pointer" title="Bullet List"><i class="fas fa-list-ul"></i></button>
+                        <span class="hidden md:inline-block text-[11px] text-gray-400 ml-2">Tekan <strong>Enter</strong> untuk baris baru di dalam sel</span>
                     </div>
-                    <div class="flex gap-2">
-                        <button onclick="exportStudyMaterialsExcel('${prog.name.replace(/'/g, '')}')" class="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer">
-                            <i class="fas fa-file-excel mr-1.5"></i>Export Excel
+
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="spreadsheet-save-status" class="text-[11px] font-bold text-emerald-600 flex items-center mr-1">
+                            <i class="fas fa-check-circle text-emerald-500 mr-1"></i>Auto-Save Aktif
+                        </span>
+                        <button onclick="exportStudyMaterialsExcel('${prog.name.replace(/'/g, '')}')" class="bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer">
+                            <i class="fas fa-file-excel mr-1"></i>Export Excel
                         </button>
-                        <button onclick="addMaterialRow('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
-                            <i class="fas fa-plus mr-1.5"></i>Tambah Baris Materi
+                        <button onclick="addMaterialRow('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
+                            <i class="fas fa-plus mr-1"></i>Tambah Baris
                         </button>
                     </div>
                 </div>
+
                 <div class="bg-white rounded-2xl border border-gray-300 shadow-sm overflow-hidden">
                     <div class="overflow-x-auto custom-scrollbar">
                         <table id="study-materials-spreadsheet" class="w-full text-left border-collapse">
@@ -3953,34 +4276,67 @@
                 target_date: '',
                 notes: ''
             };
-            saveToServer('study_materials', 'add', newRow, () => renderStudySchedule());
+            saveStudySilent('study_materials', 'add', newRow, 'spreadsheet-save-status');
+            renderStudySchedule();
         }
 
-        function saveMaterialCell(matId, fieldKey, newValue) {
+        function queueSaveMaterialCell(matId, fieldKey, newValue) {
             const item = (appData.study_materials || []).find(m => m.id === matId);
             if (!item) return;
             item[fieldKey] = newValue;
-            saveToServer('study_materials', 'edit', item, () => {
-                if (fieldKey === 'mastery_status') renderStudySchedule();
-            });
+
+            const statusEl = document.getElementById('spreadsheet-save-status');
+            if (statusEl) {
+                statusEl.innerHTML = `<i class="fas fa-pen text-gray-400 mr-1"></i>Mengetik...`;
+                statusEl.className = 'text-[11px] font-bold text-gray-500 flex items-center';
+            }
+
+            const timerKey = matId + '_' + fieldKey;
+            clearTimeout(studySaveTimers[timerKey]);
+            studySaveTimers[timerKey] = setTimeout(() => {
+                saveStudySilent('study_materials', 'edit', item, 'spreadsheet-save-status');
+            }, 900);
+        }
+
+        function flushSaveMaterialCell(matId, fieldKey, newValue) {
+            const item = (appData.study_materials || []).find(m => m.id === matId);
+            if (!item) return;
+            const timerKey = matId + '_' + fieldKey;
+            clearTimeout(studySaveTimers[timerKey]);
+            item[fieldKey] = newValue;
+            saveStudySilent('study_materials', 'edit', item, 'spreadsheet-save-status');
+        }
+
+        function saveMaterialStatusCell(matId, selectEl) {
+            const val = selectEl.value;
+            selectEl.className = 'w-full px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer ' +
+                (val === 'Kuasai' ? 'bg-emerald-100 text-emerald-800' : (val === 'Dipahami Sebagian' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700'));
+            flushSaveMaterialCell(matId, 'mastery_status', val);
         }
 
         function deleteMaterialRow(matId) {
             showConfirm('Hapus Baris Materi', 'Hapus baris materi ini dari spreadsheet?', () => {
-                saveToServer('study_materials', 'delete', { id: matId }, () => renderStudySchedule());
+                saveStudySilent('study_materials', 'delete', { id: matId }, 'spreadsheet-save-status');
+                renderStudySchedule();
             });
+        }
+
+        function stripHtmlToPlain(html) {
+            const tmp = document.createElement('div');
+            tmp.innerHTML = html || '';
+            return tmp.textContent || tmp.innerText || '';
         }
 
         function exportStudyMaterialsExcel(programName) {
             const materials = (appData.study_materials || []).filter(m => m.program_id === activeStudyProgramId);
             const dataExport = materials.map((m, i) => ({
                 No: i + 1,
-                Topik: m.topic || '',
-                SubMateri: m.subtopic || '',
-                Sumber: m.source_link || '',
+                Topik: stripHtmlToPlain(m.topic),
+                SubMateri: stripHtmlToPlain(m.subtopic),
+                Sumber: stripHtmlToPlain(m.source_link),
                 StatusPemahaman: m.mastery_status || 'Belum',
                 TargetTanggal: safeDate(m.target_date),
-                Catatan: m.notes || ''
+                Catatan: stripHtmlToPlain(m.notes)
             }));
             const ws = XLSX.utils.json_to_sheet(dataExport);
             const wb = XLSX.utils.book_new();
@@ -3988,95 +4344,241 @@
             XLSX.writeFile(wb, `Materi_${programName.replace(/\s+/g, '_')}.xlsx`);
         }
 
-        // TAB 3: CATATAN & SUMMARY BELAJAR HARIAN
-        function buildStudyWorkspaceNotesHtml(prog) {
+        // =========================================================
+        // TAB 3: CATATAN SUMMARY BELAJAR ALA GOOGLE DOCS + EXPORT PDF
+        // =========================================================
+        function execDocsCmd(cmd, value = null) {
+            document.execCommand(cmd, false, value);
+            queueAutoSaveStudyDoc();
+        }
+
+        function toggleStudyDocSidebar() {
+            isStudyDocSidebarOpen = !isStudyDocSidebarOpen;
+            renderStudySchedule();
+        }
+
+        function buildStudyWorkspaceNotesDocsHtml(prog) {
             const notes = (appData.study_notes || [])
                 .filter(n => n.program_id === prog.id)
                 .sort((a, b) => new Date(safeDate(b.date)) - new Date(safeDate(a.date)));
 
-            let notesCards = '';
+            const activeDoc = notes.find(n => n.id === activeStudyDocId) || null;
+            const todayStr = new Date().toISOString().split('T')[0];
+
+            let listHtml = '';
             notes.forEach(n => {
-                notesCards += `
-                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs hover:shadow-md transition flex flex-col justify-between">
-                        <div>
-                            <div class="flex justify-between items-start gap-2 mb-2">
-                                <span class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 text-primary border border-blue-100">
-                                    <i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}
-                                </span>
-                                <div class="flex gap-1 admin-only">
-                                    <button onclick="openStudyNoteModal('${prog.id}', '${n.id}')" class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center cursor-pointer"><i class="fas fa-edit text-xs"></i></button>
-                                    <button onclick="deleteStudyNote('${n.id}')" class="w-7 h-7 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center cursor-pointer"><i class="fas fa-trash text-xs"></i></button>
-                                </div>
-                            </div>
-                            <h4 class="font-extrabold text-gray-800 text-base mb-2">${n.title || 'Summary Belajar'}</h4>
-                            <div class="text-xs text-gray-700 whitespace-pre-wrap leading-relaxed bg-gray-50 p-3.5 rounded-xl border border-gray-100">${n.summary || '-'}</div>
+                const isSelected = activeDoc && activeDoc.id === n.id;
+                listHtml += `
+                    <div onclick="selectStudyDoc('${n.id}')" class="p-3 rounded-xl border cursor-pointer transition group ${isSelected ? 'bg-blue-50 border-primary shadow-2xs' : 'bg-white border-gray-200 hover:bg-gray-50'}">
+                        <div class="flex justify-between items-start gap-2">
+                            <h5 class="font-bold text-xs text-gray-800 truncate ${isSelected ? 'text-primary' : ''}">${n.title || 'Dokumen Tanpa Judul'}</h5>
+                            <button onclick="event.stopPropagation(); deleteStudyDoc('${n.id}')" class="text-gray-300 hover:text-red-500 text-xs transition cursor-pointer admin-only" title="Hapus Dokumen"><i class="fas fa-trash"></i></button>
                         </div>
+                        <p class="text-[10px] text-gray-400 font-semibold mt-1"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
                     </div>
                 `;
             });
 
+            if (notes.length === 0) {
+                listHtml = `<p class="text-xs text-gray-400 text-center py-6">Belum ada dokumen summary.</p>`;
+            }
+
             return `
-                <div class="flex justify-between items-center mb-4 flex-wrap gap-3">
-                    <div>
-                        <h4 class="font-extrabold text-gray-800 text-sm">Catatan &amp; Summary Belajar (${notes.length})</h4>
-                        <p class="text-[11px] text-gray-500">Tulis rangkuman apa yang kamu pelajari hari ini biar gampang di-review sebelum ujian.</p>
+                <div class="bg-slate-100 rounded-3xl border border-gray-200 shadow-sm overflow-hidden flex flex-col min-h-[75vh]">
+                    <!-- TOP MENU BAR ALA GOOGLE DOCS -->
+                    <div class="bg-white border-b border-gray-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <button onclick="toggleStudyDocSidebar()" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer" title="Tampilkan / Sembunyikan Daftar Dokumen">
+                                <i class="fas fa-columns mr-1"></i>${isStudyDocSidebarOpen ? 'Full View' : 'Daftar Docs'}
+                            </button>
+                            <button onclick="createNewStudyDoc('${prog.id}')" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-primary border border-blue-200 text-xs font-bold cursor-pointer admin-only">
+                                <i class="fas fa-file-medical mr-1"></i>Dokumen Baru
+                            </button>
+
+                            <div class="w-px h-5 bg-gray-200 mx-1"></div>
+
+                            <!-- FORMAT TOOLBAR DOCS -->
+                            <button onmousedown="event.preventDefault(); execDocsCmd('undo')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Undo"><i class="fas fa-undo"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('redo')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Redo"><i class="fas fa-redo"></i></button>
+
+                            <select onchange="execDocsCmd('formatBlock', this.value); this.value='P';" class="text-xs font-bold bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer">
+                                <option value="P">Teks Normal</option>
+                                <option value="H1">Heading 1</option>
+                                <option value="H2">Heading 2</option>
+                                <option value="H3">Heading 3</option>
+                                <option value="BLOCKQUOTE">Kutipan</option>
+                            </select>
+
+                            <button onmousedown="event.preventDefault(); execDocsCmd('bold')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs cursor-pointer" title="Bold"><i class="fas fa-bold"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('italic')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Italic"><i class="fas fa-italic"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('underline')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Underline"><i class="fas fa-underline"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('strikeThrough')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Coret"><i class="fas fa-strikethrough"></i></button>
+
+                            <div class="w-px h-5 bg-gray-200 mx-1"></div>
+
+                            <button onmousedown="event.preventDefault(); execDocsCmd('insertUnorderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Bullet List"><i class="fas fa-list-ul"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('insertOrderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Numbered List"><i class="fas fa-list-ol"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('justifyLeft')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Rata Kiri"><i class="fas fa-align-left"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('justifyCenter')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Rata Tengah"><i class="fas fa-align-center"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('justifyFull')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Rata Kanan Kiri"><i class="fas fa-align-justify"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('hiliteColor', '#fef08a')" class="w-8 h-8 rounded-lg hover:bg-yellow-100 text-amber-600 text-xs cursor-pointer" title="Stabilo Kuning"><i class="fas fa-highlighter"></i></button>
+                            <button onmousedown="event.preventDefault(); execDocsCmd('insertHorizontalRule')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Garis Pemisah"><i class="fas fa-minus"></i></button>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <span id="docs-save-status" class="text-[11px] font-bold text-emerald-600 flex items-center">
+                                <i class="fas fa-check-circle text-emerald-500 mr-1"></i>Siap
+                            </span>
+                            <button onclick="saveCurrentStudyDoc(true)" class="px-3.5 py-1.5 bg-primary hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
+                                <i class="fas fa-save mr-1"></i>Simpan
+                            </button>
+                            <button onclick="exportStudyDocPDF('${prog.name.replace(/'/g, '')}')" class="px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer">
+                                <i class="fas fa-file-pdf mr-1"></i>Export PDF
+                            </button>
+                        </div>
                     </div>
-                    <button onclick="openStudyNoteModal('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
-                        <i class="fas fa-plus mr-1.5"></i>Tulis Summary Hari Ini
-                    </button>
+
+                    <!-- BODY AREA DOCS -->
+                    <div class="flex flex-1 overflow-hidden">
+                        <!-- SIDEBAR DAFTAR DOCS -->
+                        ${isStudyDocSidebarOpen ? `
+                            <div class="w-64 bg-white border-r border-gray-200 p-3 flex-shrink-0 overflow-y-auto custom-scrollbar space-y-2 hidden md:block">
+                                <p class="text-[11px] font-extrabold uppercase tracking-wider text-gray-400 px-1 mb-2">Daftar Dokumen (${notes.length})</p>
+                                ${listHtml}
+                            </div>
+                        ` : ''}
+
+                        <!-- KERTAS DOKUMEN PUTIH ALA GOOGLE DOCS -->
+                        <div class="flex-1 overflow-y-auto p-4 sm:p-8 custom-scrollbar">
+                            ${activeDoc ? `
+                                <div id="study-doc-print-area" class="max-w-[820px] mx-auto bg-white rounded-xl shadow-md border border-gray-200 p-6 sm:p-12 min-h-[680px]">
+                                    <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-6 border-b border-gray-100">
+                                        <span class="text-xs font-extrabold uppercase tracking-wider text-primary bg-blue-50 px-3 py-1 rounded-full">${prog.name}</span>
+                                        <div class="flex items-center gap-2 text-xs text-gray-500 font-semibold">
+                                            <i class="far fa-calendar-alt text-primary"></i>
+                                            <input type="date" id="study-doc-date" value="${safeDate(activeDoc.date) || todayStr}" onchange="saveCurrentStudyDoc(false)" class="border border-gray-200 rounded-lg px-2 py-1 text-xs font-bold text-gray-700 outline-none focus:border-primary">
+                                        </div>
+                                    </div>
+
+                                    <input type="text" id="study-doc-title" value="${(activeDoc.title || '').replace(/"/g, '&quot;')}" oninput="queueAutoSaveStudyDoc()" placeholder="Judul Summary / Catatan Belajar..." class="w-full text-2xl sm:text-3xl font-extrabold text-gray-900 outline-none mb-5 placeholder-gray-300 border-b border-transparent focus:border-blue-200 pb-2">
+
+                                    <div id="study-doc-editor" contenteditable="true" oninput="queueAutoSaveStudyDoc()" placeholder="Mulai menulis summary belajar hari ini... Gunakan toolbar di atas untuk Heading, Bold, Italic, Penomoran, atau Stabilo." class="docs-editor min-h-[480px] text-sm sm:text-base text-gray-700 leading-relaxed outline-none">${activeDoc.summary || ''}</div>
+                                </div>
+                            ` : `
+                                <div class="max-w-lg mx-auto bg-white rounded-3xl border border-dashed border-gray-300 p-12 text-center mt-10 shadow-2xs">
+                                    <div class="w-16 h-16 rounded-2xl bg-blue-50 text-primary flex items-center justify-center text-3xl mx-auto mb-4">
+                                        <i class="fas fa-file-alt"></i>
+                                    </div>
+                                    <h4 class="text-lg font-extrabold text-gray-800 mb-2">Ruang Catatan Summary Belajar</h4>
+                                    <p class="text-xs text-gray-500 mb-6 leading-relaxed">Buat dokumen catatan belajar bersih ala Google Docs dan export ke PDF kapan saja.</p>
+                                    <button onclick="createNewStudyDoc('${prog.id}')" class="px-6 py-2.5 bg-primary hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-md transition cursor-pointer admin-only">
+                                        <i class="fas fa-plus mr-1.5"></i>Buat Dokumen Summary Pertama
+                                    </button>
+                                </div>
+                            `}
+                        </div>
+                    </div>
                 </div>
-                ${notes.length > 0 ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${notesCards}</div>` : `
-                    <div class="bg-white rounded-2xl border border-dashed border-gray-300 p-10 text-center text-gray-400 text-sm">
-                        Belum ada catatan atau summary belajar. Klik <strong>+ Tulis Summary Hari Ini</strong> untuk mulai mencatat!
-                    </div>
-                `}
             `;
         }
 
-        function openStudyNoteModal(programId, noteId = null) {
-            const note = noteId ? (appData.study_notes || []).find(n => n.id === noteId) : {};
+        function selectStudyDoc(docId) {
+            activeStudyDocId = docId;
+            renderStudySchedule();
+        }
+
+        function createNewStudyDoc(programId) {
             const todayStr = new Date().toISOString().split('T')[0];
-
-            document.getElementById('modal-title').innerText = noteId ? 'Edit Catatan Summary Belajar' : 'Tulis Summary Belajar Hari Ini';
-            document.getElementById('modal-body').innerHTML = `
-                <form id="study-note-form" class="space-y-4">
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Tanggal Belajar *</label>
-                            <input type="date" id="sn-date" value="${safeDate(note.date) || todayStr}" required class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Judul / Topik Summary *</label>
-                            <input type="text" id="sn-title" value="${note.title || ''}" required placeholder="Contoh: Rangkuman TWK Pilar Negara" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary">
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Isi Catatan / Summary Belajar *</label>
-                        <textarea id="sn-summary" rows="7" required placeholder="Tulis poin-poin penting yang dipelajari hari ini, rumus, atau hal yang masih perlu diulang..." class="w-full p-3 border border-gray-300 rounded-xl text-sm leading-relaxed outline-none focus:ring-2 focus:ring-primary">${note.summary || ''}</textarea>
-                    </div>
-                </form>
-            `;
-
-            document.getElementById('modal-save-btn').onclick = () => {
-                const form = document.getElementById('study-note-form');
-                if (!form.checkValidity()) { form.reportValidity(); return; }
-
-                const payload = {
-                    id: noteId || generateId(),
-                    program_id: programId,
-                    date: document.getElementById('sn-date').value,
-                    title: document.getElementById('sn-title').value.trim(),
-                    summary: document.getElementById('sn-summary').value.trim()
-                };
-                saveToServer('study_notes', noteId ? 'edit' : 'add', payload);
+            const newDoc = {
+                id: generateId(),
+                program_id: programId,
+                date: todayStr,
+                title: `Summary Belajar • ${formatDate(todayStr)}`,
+                summary: ''
             };
-            openModal();
+            activeStudyDocId = newDoc.id;
+            saveStudySilent('study_notes', 'add', newDoc, 'docs-save-status');
+            renderStudySchedule();
+            setTimeout(() => {
+                const titleEl = document.getElementById('study-doc-title');
+                if (titleEl) titleEl.focus();
+            }, 60);
         }
 
-        function deleteStudyNote(noteId) {
-            showConfirm('Hapus Summary', 'Yakin ingin menghapus catatan summary belajar ini?', () => {
-                saveToServer('study_notes', 'delete', { id: noteId });
+        function queueAutoSaveStudyDoc() {
+            const statusEl = document.getElementById('docs-save-status');
+            if (statusEl) {
+                statusEl.innerHTML = `<i class="fas fa-pen text-gray-400 mr-1"></i>Mengetik...`;
+                statusEl.className = 'text-[11px] font-bold text-gray-500 flex items-center';
+            }
+            clearTimeout(studySaveTimers['active_doc']);
+            studySaveTimers['active_doc'] = setTimeout(() => {
+                saveCurrentStudyDoc(false);
+            }, 1000);
+        }
+
+        function saveCurrentStudyDoc(showToast = false) {
+            if (!activeStudyDocId) return;
+            const doc = (appData.study_notes || []).find(n => n.id === activeStudyDocId);
+            if (!doc) return;
+
+            const titleEl = document.getElementById('study-doc-title');
+            const dateEl = document.getElementById('study-doc-date');
+            const editorEl = document.getElementById('study-doc-editor');
+
+            if (titleEl) doc.title = titleEl.value.trim() || 'Dokumen Tanpa Judul';
+            if (dateEl) doc.date = dateEl.value;
+            if (editorEl) doc.summary = editorEl.innerHTML;
+
+            saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
+            if (showToast) {
+                showAlert('Tersimpan', 'Dokumen summary belajar berhasil disimpan.', 'success');
+            }
+        }
+
+        function deleteStudyDoc(docId) {
+            showConfirm('Hapus Dokumen', 'Yakin ingin menghapus dokumen summary belajar ini?', () => {
+                saveStudySilent('study_notes', 'delete', { id: docId }, 'docs-save-status');
+                if (activeStudyDocId === docId) {
+                    const remaining = (appData.study_notes || []).filter(n => n.program_id === activeStudyProgramId);
+                    activeStudyDocId = remaining.length > 0 ? remaining[0].id : null;
+                }
+                renderStudySchedule();
             });
+        }
+
+        function exportStudyDocPDF(programName) {
+            if (!activeStudyDocId) {
+                showAlert('Informasi', 'Buat atau pilih dokumen summary terlebih dahulu.', 'info');
+                return;
+            }
+            saveCurrentStudyDoc(false);
+
+            const titleVal = (document.getElementById('study-doc-title')?.value || 'Summary_Belajar').trim();
+            const dateVal = document.getElementById('study-doc-date')?.value || '';
+            const contentHtml = document.getElementById('study-doc-editor')?.innerHTML || '';
+
+            const wrapper = document.createElement('div');
+            wrapper.style.padding = '28px';
+            wrapper.style.fontFamily = "'Segoe UI', sans-serif";
+            wrapper.style.color = '#1e293b';
+            wrapper.innerHTML = `
+                <div style="border-bottom: 2px solid #1e40af; padding-bottom: 12px; margin-bottom: 20px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase; letter-spacing: 1px;">${programName} • LifeSpace Study Summary</div>
+                    <h1 style="font-size: 22px; font-weight: 800; margin: 6px 0 4px 0; color: #0f172a;">${titleVal}</h1>
+                    <div style="font-size: 12px; color: #64748b;">Tanggal: ${formatDate(dateVal)}</div>
+                </div>
+                <div class="docs-editor" style="font-size: 13.5px; line-height: 1.75; color: #334155;">${contentHtml}</div>
+            `;
+
+            const safeFile = titleVal.replace(/[^a-zA-Z0-9_-]+/g, '_');
+            html2pdf().set({
+                margin: 0.6,
+                filename: `${safeFile}.pdf`,
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2 },
+                jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+            }).from(wrapper).save();
         }
 
 
