@@ -1196,6 +1196,7 @@
             { id: 'notes', label: 'Catatan Pribadi', icon: 'fa-book-open', roles: ['admin', 'peserta'] },
             { id: 'study', label: 'Jadwal Belajar', icon: 'fa-book', roles: ['admin', 'peserta'] },
             { id: 'health', label: 'Kesehatan 💪', icon: 'fa-heartbeat', roles: ['admin', 'peserta'] },
+            { id: 'spiritual', label: 'Spiritual 🕌', icon: 'fa-mosque', roles: ['admin', 'peserta'] },
             { id: 'finance', label: 'Keuangan', icon: 'fa-wallet', roles: ['admin'] },
             { id: 'bills', label: 'Tagihan & Cicilan', icon: 'fa-file-invoice-dollar', roles: ['admin'] },
             { id: 'jobapps', label: 'Lamaran Kerja', icon: 'fa-briefcase', roles: ['admin'] },
@@ -2563,7 +2564,8 @@
                 elemen.classList.add('hide');
             }); 
             
-            const daftarTampilanKhusus = ['tasks', 'dashboard', 'study', 'health', 'finance', 'calendar', 'notes', 'goals', 'timer'];
+           const daftarTampilanKhusus = ['tasks', 'dashboard', 'study', 'health', 'spiritual', 'finance', 'calendar', 'notes', 'goals', 'timer'];
+
             let idWadah = 'view-generic';
             if (daftarTampilanKhusus.includes(targetHash)) {
                 idWadah = 'view-' + targetHash;
@@ -2583,6 +2585,8 @@
                 renderStudySchedule();
             } else if (targetHash === 'health') {
                renderHealthHub();
+            } else if (targetHash === 'spiritual') {
+               renderSpiritualHub();
             } else if (targetHash === 'finance') {
                 renderFinance();
             } else if (targetHash === 'calendar') {
@@ -5807,6 +5811,451 @@
             showConfirm('Hapus Catatan', 'Hapus data kesehatan ini?', () => {
                 saveHealthSilent('health_logs', 'delete', { id: logId });
                 renderHealthHub();
+            });
+        }
+        // =========================================================
+        // MODUL SPIRITUAL HUB v3.2
+        // Fitur: Jadwal Shalat 5 Waktu Real-time (Kemenag RI),
+        //        Countdown Shalat, Sedekah Subuh, Dhuha, Tahajud & Ibadah Lain
+        // =========================================================
+        let spiritualPrayerCache = {};
+        let spiritualCity = localStorage.getItem('lifespace_spiritual_city') || 'Bogor';
+        let spiritualSelectedDate = null;
+
+        function getTodayStrLocal() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function saveSpiritualSilent(actionStr, dataObj) {
+            if (!appData.spiritual_logs) appData.spiritual_logs = [];
+            if (actionStr === 'add') {
+                if (!dataObj.id) dataObj.id = generateId();
+                appData.spiritual_logs.push(dataObj);
+            } else if (actionStr === 'edit') {
+                const idx = appData.spiritual_logs.findIndex(x => x.id === dataObj.id);
+                if (idx > -1) appData.spiritual_logs[idx] = dataObj;
+                else appData.spiritual_logs.push(dataObj);
+            } else if (actionStr === 'delete') {
+                appData.spiritual_logs = appData.spiritual_logs.filter(x => x.id !== dataObj.id);
+            }
+            sessionStorage.setItem('appData', JSON.stringify(appData));
+
+            if (!IS_PREVIEW) {
+                fetch(GAS_URL, {
+                    method: 'POST',
+                    body: JSON.stringify({ action: 'mutate', sheet: 'spiritual_logs', mutation: actionStr, data: dataObj })
+                }).catch(e => console.log('Spiritual silent save err', e));
+            }
+        }
+
+        // AMBIL JADWAL SHALAT REALTIME DARI ALADHAN API (METHOD 20 = KEMENAG RI)
+        async function fetchPrayerTimes(cityName, dateStr) {
+            const cacheKey = `${cityName}_${dateStr}`;
+            if (spiritualPrayerCache[cacheKey]) return spiritualPrayerCache[cacheKey];
+
+            const parts = dateStr.split('-'); // YYYY-MM-DD -> DD-MM-YYYY
+            const ddmmyyyy = `${parts[2]}-${parts[1]}-${parts[0]}`;
+            try {
+                const url = `https://api.aladhan.com/v1/timingsByCity/${ddmmyyyy}?city=${encodeURIComponent(cityName)}&country=Indonesia&method=20`;
+                const res = await fetch(url);
+                const json = await res.json();
+                if (json && json.code === 200 && json.data) {
+                    const t = json.data.timings;
+                    const h = json.data.date.hijri;
+                    const parsed = {
+                        Subuh: String(t.Fajr).slice(0, 5),
+                        Terbit: String(t.Sunrise).slice(0, 5),
+                        Dzuhur: String(t.Dhuhr).slice(0, 5),
+                        Ashar: String(t.Asr).slice(0, 5),
+                        Maghrib: String(t.Maghrib).slice(0, 5),
+                        Isya: String(t.Isha).slice(0, 5),
+                        hijri: `${h.day} ${h.month.en} ${h.year} H`
+                    };
+                    spiritualPrayerCache[cacheKey] = parsed;
+                    return parsed;
+                }
+            } catch (err) {
+                console.log('Prayer API fallback', err);
+            }
+            return { Subuh: '04:30', Terbit: '05:45', Dzuhur: '11:55', Ashar: '15:15', Maghrib: '18:05', Isya: '19:15', hijri: '' };
+        }
+
+        function startSpiritualCountdown(timings) {
+            const updateCountdown = () => {
+                const now = new Date();
+                const clockEl = document.getElementById('sp-live-clock');
+                const nextNameEl = document.getElementById('sp-next-prayer-name');
+                const nextCdEl = document.getElementById('sp-next-prayer-cd');
+                if (clockEl) {
+                    clockEl.innerText = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+                }
+                if (!timings || !nextNameEl || !nextCdEl) return;
+
+                const order = ['Subuh', 'Dzuhur', 'Ashar', 'Maghrib', 'Isya'];
+                const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+                let nextName = 'Subuh';
+                let diffSec = 0;
+                let found = false;
+
+                for (let name of order) {
+                    const [hh, mm] = String(timings[name] || '00:00').split(':').map(Number);
+                    const targetSec = hh * 3600 + mm * 60;
+                    if (targetSec > nowSec) {
+                        nextName = name;
+                        diffSec = targetSec - nowSec;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    const [hh, mm] = String(timings.Subuh || '04:30').split(':').map(Number);
+                    diffSec = (24 * 3600 - nowSec) + (hh * 3600 + mm * 60);
+                    nextName = 'Subuh (Besok)';
+                }
+
+                const h = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+                const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+                const s = String(diffSec % 60).padStart(2, '0');
+                nextNameEl.innerText = nextName;
+                nextCdEl.innerText = `-${h}:${m}:${s}`;
+            };
+
+            updateCountdown();
+            clearInterval(window.spiritualClockInterval);
+            window.spiritualClockInterval = setInterval(updateCountdown, 1000);
+        }
+
+        function changeSpiritualCity() {
+            const inp = document.getElementById('sp-city-input');
+            if (!inp || !inp.value.trim()) return;
+            spiritualCity = inp.value.trim();
+            localStorage.setItem('lifespace_spiritual_city', spiritualCity);
+            renderSpiritualHub();
+        }
+
+        function shiftSpiritualDate(offset) {
+            const base = spiritualSelectedDate ? new Date(spiritualSelectedDate + 'T00:00:00') : new Date();
+            base.setDate(base.getDate() + offset);
+            spiritualSelectedDate = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`;
+            renderSpiritualHub();
+        }
+
+        // ENTRY POINT UTAMA MENU SPIRITUAL
+        async function renderSpiritualHub() {
+            const container = document.getElementById('view-spiritual');
+            if (!container) return;
+
+            const todayStr = getTodayStrLocal();
+            if (!spiritualSelectedDate) spiritualSelectedDate = todayStr;
+            const activeDate = spiritualSelectedDate;
+            const currentMonth = activeDate.slice(0, 7);
+
+            const timings = await fetchPrayerTimes(spiritualCity, activeDate);
+            const allLogs = appData.spiritual_logs || [];
+            const dayLogs = allLogs.filter(l => safeDate(l.date) === activeDate);
+
+            // Daftar Shalat 5 Waktu
+            const wajibList = [
+                { name: 'Subuh', time: timings.Subuh, icon: 'fa-cloud-sun', color: 'from-sky-500 to-blue-600' },
+                { name: 'Dzuhur', time: timings.Dzuhur, icon: 'fa-sun', color: 'from-amber-400 to-orange-500' },
+                { name: 'Ashar', time: timings.Ashar, icon: 'fa-cloud-sun', color: 'from-orange-500 to-amber-600' },
+                { name: 'Maghrib', time: timings.Maghrib, icon: 'fa-moon', color: 'from-rose-500 to-purple-600' },
+                { name: 'Isya', time: timings.Isya, icon: 'fa-star-and-crescent', color: 'from-indigo-600 to-slate-800' }
+            ];
+
+            // Daftar Ibadah Sunnah & Harian
+            const sunnahList = [
+                { name: 'Shalat Tahajud', desc: 'Sepertiga malam terakhir', icon: '🌙' },
+                { name: 'Shalat Dhuha', desc: `Mulai ~15 mnt setelah Terbit (${timings.Terbit})`, icon: '☀️' },
+                { name: 'Shalat Hajat', desc: 'Memohon kemudahan & hajat', icon: '🤲' },
+                { name: 'Shalat Rawatib', desc: 'Qabliyah & Ba\'diyah', icon: '🕌' },
+                { name: 'Shalat Witir', desc: 'Penutup shalat malam', icon: '✨' },
+                { name: 'Tadarus Al-Qur\'an', desc: 'Tilawah harian (minimal 1 halaman/1 juz)', icon: '📖' },
+                { name: 'Dzikir Pagi & Petang', desc: 'Benteng ketenangan hati', icon: '📿' },
+                { name: 'Shalawat & Istighfar', desc: 'Target harian 100x', icon: '💚' }
+            ];
+
+            // Hitung Progres Hari Ini
+            const wajibDoneCount = wajibList.filter(w => dayLogs.some(l => l.category === 'wajib' && l.title === w.name && l.status === 'Selesai')).length;
+            const sunnahDoneCount = sunnahList.filter(s => dayLogs.some(l => l.category === 'sunnah' && l.title === s.name && l.status === 'Selesai')).length;
+
+            // Sedekah Subuh Hari Ini & Total Bulan Ini
+            const sedekahTodayLogs = dayLogs.filter(l => l.category === 'sedekah');
+            const sedekahTodayAmt = sedekahTodayLogs.reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+            const sedekahMonthAmt = allLogs
+                .filter(l => l.category === 'sedekah' && safeDate(l.date).startsWith(currentMonth))
+                .reduce((sum, x) => sum + (Number(x.amount) || 0), 0);
+
+            // Ibadah Custom Tambahan Hari Ini
+            const customTodayLogs = dayLogs.filter(l => l.category === 'lainnya');
+
+            // Render Kartu Shalat 5 Waktu
+            let wajibCardsHtml = wajibList.map(w => {
+                const isDone = dayLogs.some(l => l.category === 'wajib' && l.title === w.name && l.status === 'Selesai');
+                return `
+                    <div onclick="toggleSpiritualCheck('wajib', '${w.name}')" class="p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between relative overflow-hidden ${isDone ? 'bg-emerald-50 border-emerald-400 shadow-sm' : 'bg-white border-gray-200 hover:border-emerald-300 hover:shadow-md'}">
+                        <div class="flex justify-between items-start mb-3">
+                            <div class="w-9 h-9 rounded-xl bg-gradient-to-br ${w.color} text-white flex items-center justify-center text-sm shadow-sm">
+                                <i class="fas ${w.icon}"></i>
+                            </div>
+                            <span class="text-xl ${isDone ? 'text-emerald-600' : 'text-gray-300'}">
+                                <i class="fas ${isDone ? 'fa-check-circle' : 'fa-circle'}"></i>
+                            </span>
+                        </div>
+                        <div>
+                            <h4 class="font-extrabold text-sm text-gray-800">${w.name}</h4>
+                            <div class="text-xl font-extrabold font-mono ${isDone ? 'text-emerald-700' : 'text-primary'} mt-0.5">${w.time}</div>
+                            <p class="text-[10px] font-bold mt-1 ${isDone ? 'text-emerald-600' : 'text-gray-400'}">${isDone ? '✓ Sudah Shalat' : 'Klik untuk tandai'}</p>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            // Render Checklist Ibadah Sunnah
+            let sunnahHtml = sunnahList.map(s => {
+                const isDone = dayLogs.some(l => l.category === 'sunnah' && l.title === s.name && l.status === 'Selesai');
+                return `
+                    <div onclick="toggleSpiritualCheck('sunnah', '${s.name.replace(/'/g, "\\'")}')" class="p-3.5 rounded-2xl border transition cursor-pointer flex items-center justify-between gap-3 ${isDone ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-gray-200 hover:bg-gray-50'}">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <span class="text-xl flex-shrink-0">${s.icon}</span>
+                            <div class="min-w-0">
+                                <h5 class="font-extrabold text-xs sm:text-sm ${isDone ? 'text-emerald-900 line-through' : 'text-gray-800'} truncate">${s.name}</h5>
+                                <p class="text-[11px] text-gray-500 truncate">${s.desc}</p>
+                            </div>
+                        </div>
+                        <span class="text-xl flex-shrink-0 ${isDone ? 'text-emerald-600' : 'text-gray-300'}">
+                            <i class="fas ${isDone ? 'fa-check-circle' : 'fa-circle'}"></i>
+                        </span>
+                    </div>
+                `;
+            }).join('');
+
+            // Render Daftar Ibadah Custom / Catatan Tambahan
+            let customListHtml = customTodayLogs.map(c => `
+                <div class="p-3 rounded-xl bg-teal-50/70 border border-teal-200 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="font-extrabold text-xs text-teal-900">${c.title}</div>
+                        ${c.notes ? `<div class="text-[11px] text-teal-700 mt-0.5">${c.notes}</div>` : ''}
+                    </div>
+                    <button onclick="deleteSpiritualLog('${c.id}')" class="text-red-400 hover:text-red-600 p-1.5 cursor-pointer admin-only"><i class="fas fa-trash text-xs"></i></button>
+                </div>
+            `).join('');
+
+            if (customTodayLogs.length === 0) {
+                customListHtml = `<p class="text-xs text-gray-400 text-center py-4">Belum ada catatan ibadah tambahan hari ini.</p>`;
+            }
+
+            container.innerHTML = `
+                <!-- HERO BANNER SPIRITUAL + COUNTDOWN SHALAT REALTIME -->
+                <div class="bg-gradient-to-br from-emerald-950 via-teal-900 to-slate-900 rounded-3xl p-6 text-white shadow-xl mb-5 relative overflow-hidden">
+                    <div class="absolute -right-10 -top-10 w-64 h-64 bg-emerald-400/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="relative z-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5">
+                        <div>
+                            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-[11px] font-bold uppercase tracking-wider text-emerald-200 mb-2">
+                                <i class="fas fa-mosque text-amber-300"></i> Spiritual &amp; Ibadah Tracker • Kemenag RI
+                            </div>
+                            <h2 class="text-2xl md:text-3xl font-extrabold leading-tight">Jadwal Shalat &amp; Ibadah Harian</h2>
+                            <p class="text-xs md:text-sm text-emerald-100 mt-1">
+                                <i class="fas fa-map-marker-alt text-amber-300 mr-1"></i><strong>${spiritualCity}, Indonesia</strong>
+                                ${timings.hijri ? ` • <span class="text-amber-200 font-bold">${timings.hijri}</span>` : ''}
+                            </p>
+                        </div>
+
+                        <div class="flex items-center gap-3 w-full lg:w-auto">
+                            <div class="bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl px-4 py-3 text-center flex-1 lg:flex-none min-w-[130px]">
+                                <div class="text-[10px] uppercase tracking-wider text-emerald-200 font-bold">Jam Sekarang</div>
+                                <div id="sp-live-clock" class="text-2xl font-extrabold font-mono mt-0.5">00:00:00</div>
+                            </div>
+                            <div class="bg-amber-400/20 backdrop-blur-md border border-amber-300/30 rounded-2xl px-4 py-3 text-center flex-1 lg:flex-none min-w-[145px]">
+                                <div class="text-[10px] uppercase tracking-wider text-amber-200 font-bold">Menuju <span id="sp-next-prayer-name">...</span></div>
+                                <div id="sp-next-prayer-cd" class="text-2xl font-extrabold font-mono text-amber-300 mt-0.5">-00:00:00</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BAR KONTROL TANGGAL & GANTI KOTA -->
+                <div class="bg-white p-3.5 rounded-2xl border border-gray-200 shadow-sm mb-6 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="flex items-center bg-gray-50 border border-gray-200 rounded-xl p-1 gap-1">
+                            <button onclick="shiftSpiritualDate(-1)" class="w-8 h-8 rounded-lg hover:bg-white text-gray-600 flex items-center justify-center cursor-pointer"><i class="fas fa-chevron-left text-xs"></i></button>
+                            <input type="date" value="${activeDate}" onchange="spiritualSelectedDate = this.value; renderSpiritualHub()" class="text-xs px-2 py-1 bg-transparent font-bold text-gray-800 outline-none cursor-pointer">
+                            <button onclick="shiftSpiritualDate(1)" class="w-8 h-8 rounded-lg hover:bg-white text-gray-600 flex items-center justify-center cursor-pointer"><i class="fas fa-chevron-right text-xs"></i></button>
+                        </div>
+                        <button onclick="spiritualSelectedDate = getTodayStrLocal(); renderSpiritualHub()" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer">Hari Ini</button>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <input type="text" id="sp-city-input" value="${spiritualCity}" placeholder="Nama Kota (misal: Bogor, Jakarta)" onkeydown="if(event.key==='Enter') changeSpiritualCity()" class="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 outline-none focus:border-emerald-500 w-44">
+                        <button onclick="changeSpiritualCity()" class="px-3.5 py-2 bg-gray-800 hover:bg-gray-900 text-white rounded-xl text-xs font-bold cursor-pointer">Ubah Kota</button>
+                    </div>
+                </div>
+
+                <!-- BAGIAN 1: SHALAT 5 WAKTU -->
+                <div class="mb-6">
+                    <div class="flex justify-between items-center mb-3">
+                        <div>
+                            <h3 class="font-extrabold text-gray-800 text-base">Shalat Fardhu 5 Waktu (${wajibDoneCount}/5)</h3>
+                            <p class="text-xs text-gray-500">Klik kartu waktu shalat setelah selesai menunaikan shalat.</p>
+                        </div>
+                        <span class="px-3 py-1 rounded-xl text-xs font-extrabold ${wajibDoneCount === 5 ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-50 text-primary'}">
+                            ${wajibDoneCount === 5 ? 'Alhamdulillah Lengkap! ✨' : `${Math.round((wajibDoneCount/5)*100)}% Selesai`}
+                        </span>
+                    </div>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+                        ${wajibCardsHtml}
+                    </div>
+                </div>
+
+                <!-- BAGIAN 2: SEDEKAH SUBUH & RINGKASAN -->
+                <div class="bg-gradient-to-r from-amber-50 to-emerald-50 rounded-2xl p-5 border border-emerald-200 shadow-sm mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                    <div class="flex items-start gap-4">
+                        <div class="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-2xl shadow-md flex-shrink-0">
+                            🤲
+                        </div>
+                        <div>
+                            <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 bg-white px-2.5 py-0.5 rounded-full border border-emerald-200">Amalan Pembuka Rezeki</span>
+                            <h3 class="font-extrabold text-gray-800 text-lg mt-1">Sedekah Subuh</h3>
+                            <p class="text-xs text-gray-600 mt-0.5">
+                                Hari ini: <strong class="text-emerald-700 font-mono">${formatRp(sedekahTodayAmt)}</strong> • Total Bulan Ini: <strong class="text-primary font-mono">${formatRp(sedekahMonthAmt)}</strong>
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex gap-2 flex-wrap w-full md:w-auto">
+                        <button onclick="openSedekahSubuhModal('${activeDate}')" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold shadow-md transition flex items-center gap-1.5 cursor-pointer admin-only">
+                            <i class="fas fa-hand-holding-heart"></i> Catat Sedekah Subuh
+                        </button>
+                    </div>
+                </div>
+
+                <!-- BAGIAN 3: IBADAH SUNNAH (TAHAJUD, DHUHA, TADARUS, DLL) & IBADAH LAINNYA -->
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <div class="lg:col-span-7 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-center mb-4">
+                            <div>
+                                <h3 class="font-extrabold text-gray-800 text-base">Shalat Sunnah &amp; Amalan Harian</h3>
+                                <p class="text-xs text-gray-500">Tahajud, Dhuha, Rawatib, Tadarus, Dzikir Pagi-Petang</p>
+                            </div>
+                            <span class="text-xs font-extrabold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200">${sunnahDoneCount}/${sunnahList.length}</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            ${sunnahHtml}
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-5 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                        <div>
+                            <div class="flex justify-between items-center mb-3">
+                                <div>
+                                    <h3 class="font-extrabold text-gray-800 text-base">Ibadah &amp; Kebaikan Lainnya</h3>
+                                    <p class="text-xs text-gray-500">Catat kajian, hafalan, tadarus ayat, dll.</p>
+                                </div>
+                                <button onclick="openCustomIbadahModal('${activeDate}')" class="px-3 py-1.5 bg-primary hover:bg-blue-800 text-white rounded-xl text-xs font-bold cursor-pointer admin-only">
+                                    <i class="fas fa-plus mr-1"></i>Tambah
+                                </button>
+                            </div>
+                            <div class="space-y-2.5">${customListHtml}</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            startSpiritualCountdown(timings);
+            enforceRoles();
+        }
+
+        function toggleSpiritualCheck(category, title) {
+            const activeDate = spiritualSelectedDate || getTodayStrLocal();
+            const logs = appData.spiritual_logs || [];
+            const existing = logs.find(l => safeDate(l.date) === activeDate && l.category === category && l.title === title);
+
+            if (existing) {
+                saveSpiritualSilent('delete', { id: existing.id });
+            } else {
+                saveSpiritualSilent('add', {
+                    id: generateId(),
+                    date: activeDate,
+                    category: category,
+                    title: title,
+                    status: 'Selesai',
+                    amount: 0,
+                    notes: ''
+                });
+            }
+            renderSpiritualHub();
+        }
+
+        function openSedekahSubuhModal(dateStr) {
+            document.getElementById('modal-title').innerText = 'Catat Sedekah Subuh 🤲';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="sedekah-form" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nominal Sedekah Subuh (Rp) *</label>
+                        <input type="number" id="sedekah-amt" required placeholder="Contoh: 10000" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-extrabold outline-none focus:ring-2 focus:ring-emerald-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Niat / Keterangan (Opsional)</label>
+                        <input type="text" id="sedekah-notes" placeholder="Contoh: Kotak amal masjid / Transfer panti / Niat orang tua" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500">
+                    </div>
+                </form>
+            `;
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('sedekah-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+                saveSpiritualSilent('add', {
+                    id: generateId(),
+                    date: dateStr,
+                    category: 'sedekah',
+                    title: 'Sedekah Subuh',
+                    status: 'Selesai',
+                    amount: Number(document.getElementById('sedekah-amt').value) || 0,
+                    notes: document.getElementById('sedekah-notes').value.trim()
+                });
+                closeModal();
+                renderSpiritualHub();
+            };
+            openModal();
+        }
+
+        function openCustomIbadahModal(dateStr) {
+            document.getElementById('modal-title').innerText = 'Catat Ibadah / Kebaikan Lainnya';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="custom-ibadah-form" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nama Ibadah / Amalan *</label>
+                        <input type="text" id="ci-title" required placeholder="Contoh: Kajian Subuh / Hafalan Al-Mulk / Bantu Orang Tua" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Catatan (Opsional)</label>
+                        <textarea id="ci-notes" rows="3" placeholder="Contoh: Surah Al-Kahfi ayat 1-10" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-primary"></textarea>
+                    </div>
+                </form>
+            `;
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('custom-ibadah-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+                saveSpiritualSilent('add', {
+                    id: generateId(),
+                    date: dateStr,
+                    category: 'lainnya',
+                    title: document.getElementById('ci-title').value.trim(),
+                    status: 'Selesai',
+                    amount: 0,
+                    notes: document.getElementById('ci-notes').value.trim()
+                });
+                closeModal();
+                renderSpiritualHub();
+            };
+            openModal();
+        }
+
+        function deleteSpiritualLog(logId) {
+            showConfirm('Hapus Catatan Ibadah', 'Yakin ingin menghapus catatan ibadah ini?', () => {
+                saveSpiritualSilent('delete', { id: logId });
+                renderSpiritualHub();
             });
         }
 
