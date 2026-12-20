@@ -203,6 +203,28 @@
         .docs-editor blockquote { border-left: 4px solid #3b82f6; padding-left: 1rem; color: #475569; font-style: italic; margin: 0.5rem 0; }
         .sheet-cell:focus { background-color: #eff6ff !important; outline: 2px solid #3b82f6; outline-offset: -2px; }
 
+                /* Study Hub v3.2: Fullscreen Docs & Kertas HVS */
+        .hvs-canvas {
+            background-color: #e2e8f0;
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        .hvs-sheet {
+            background: #ffffff;
+            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.10), 0 1px 4px rgba(15, 23, 42, 0.06);
+            border: 1px solid #cbd5e1;
+            margin: 0 auto 28px auto;
+            position: relative;
+            transition: width 0.2s ease, min-height 0.2s ease;
+        }
+        .hvs-sheet.paper-a4 { width: 100%; max-width: 794px; min-height: 1123px; }
+        .hvs-sheet.paper-f4 { width: 100%; max-width: 812px; min-height: 1247px; }
+        .hvs-sheet.paper-letter { width: 100%; max-width: 816px; min-height: 1056px; }
+        @media (max-width: 640px) {
+            .hvs-sheet.paper-a4, .hvs-sheet.paper-f4, .hvs-sheet.paper-letter {
+                min-height: 720px;
+            }
+        }
 
         /* Anti-Blogger Override untuk Teks Sidebar */
         #sidebar a, #sidebar button { text-decoration: none !important; }
@@ -3452,15 +3474,10 @@
             renderStudySchedule();
         }
 
-        function setStudyWorkspaceTab(tabName) {
+               function setStudyWorkspaceTab(tabName) {
             activeStudyWorkspaceTab = tabName;
-            if (tabName === 'notes' && activeStudyProgramId) {
-                const progNotes = (appData.study_notes || [])
-                    .filter(n => n.program_id === activeStudyProgramId)
-                    .sort((a, b) => new Date(safeDate(b.date)) - new Date(safeDate(a.date)));
-                if (!activeStudyDocId || !progNotes.some(n => n.id === activeStudyDocId)) {
-                    activeStudyDocId = progNotes.length > 0 ? progNotes[0].id : null;
-                }
+            if (tabName === 'notes') {
+                activeStudyDocId = null;
             }
             renderStudySchedule();
         }
@@ -4344,17 +4361,39 @@
             XLSX.writeFile(wb, `Materi_${programName.replace(/\s+/g, '_')}.xlsx`);
         }
 
+                // =========================================================
+        // TAB 3: CATATAN SUMMARY BELAJAR (GALERI DOCS -> FULLSCREEN HVS + PDF)
         // =========================================================
-        // TAB 3: CATATAN SUMMARY BELAJAR ALA GOOGLE DOCS + EXPORT PDF
-        // =========================================================
+        let currentHvsPaperSize = 'a4'; // 'a4' | 'f4' | 'letter'
+        const HVS_PAGE_MARKER = '<!-- HVS_PAGE_BREAK -->';
+
         function execDocsCmd(cmd, value = null) {
             document.execCommand(cmd, false, value);
             queueAutoSaveStudyDoc();
         }
 
-        function toggleStudyDocSidebar() {
-            isStudyDocSidebarOpen = !isStudyDocSidebarOpen;
-            renderStudySchedule();
+        function changeHvsPaperSize(size) {
+            currentHvsPaperSize = size;
+            document.querySelectorAll('.hvs-sheet').forEach(el => {
+                el.classList.remove('paper-a4', 'paper-f4', 'paper-letter');
+                el.classList.add('paper-' + size);
+            });
+            const labelMap = { a4: 'HVS A4 (210 × 297 mm)', f4: 'HVS F4 / Folio (215 × 330 mm)', letter: 'Letter (216 × 279 mm)' };
+            document.querySelectorAll('.hvs-paper-badge').forEach(b => {
+                b.innerText = labelMap[size] || 'HVS A4';
+            });
+        }
+
+        function getDocPagesArray(summaryStr) {
+            if (!summaryStr) return [''];
+            const parts = String(summaryStr).split(HVS_PAGE_MARKER);
+            return parts.length > 0 ? parts : [''];
+        }
+
+        function collectDocPagesHtmlFromDom() {
+            const editors = Array.from(document.querySelectorAll('.hvs-page-editor'));
+            if (editors.length === 0) return '';
+            return editors.map(ed => ed.innerHTML).join(HVS_PAGE_MARKER);
         }
 
         function buildStudyWorkspaceNotesDocsHtml(prog) {
@@ -4362,128 +4401,233 @@
                 .filter(n => n.program_id === prog.id)
                 .sort((a, b) => new Date(safeDate(b.date)) - new Date(safeDate(a.date)));
 
-            const activeDoc = notes.find(n => n.id === activeStudyDocId) || null;
-            const todayStr = new Date().toISOString().split('T')[0];
+            // 1. GALERI DOKUMEN (TAMPILAN AWAL BERSIH HANYA DAFTAR DOCS)
+            let cardsHtml = `
+                <div onclick="createNewStudyDoc('${prog.id}')" class="bg-blue-50/70 hover:bg-blue-50 border-2 border-dashed border-blue-300 hover:border-primary rounded-2xl p-5 flex flex-col items-center justify-center text-center min-h-[250px] cursor-pointer transition group admin-only">
+                    <div class="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center text-2xl shadow-md group-hover:scale-110 transition-transform mb-3">
+                        <i class="fas fa-plus"></i>
+                    </div>
+                    <h4 class="font-extrabold text-sm text-primary">Buat Dokumen Baru</h4>
+                    <p class="text-[11px] text-gray-500 mt-1">Kertas HVS kosong full layar</p>
+                </div>
+            `;
 
-            let listHtml = '';
             notes.forEach(n => {
-                const isSelected = activeDoc && activeDoc.id === n.id;
-                listHtml += `
-                    <div onclick="selectStudyDoc('${n.id}')" class="p-3 rounded-xl border cursor-pointer transition group ${isSelected ? 'bg-blue-50 border-primary shadow-2xs' : 'bg-white border-gray-200 hover:bg-gray-50'}">
-                        <div class="flex justify-between items-start gap-2">
-                            <h5 class="font-bold text-xs text-gray-800 truncate ${isSelected ? 'text-primary' : ''}">${n.title || 'Dokumen Tanpa Judul'}</h5>
-                            <button onclick="event.stopPropagation(); deleteStudyDoc('${n.id}')" class="text-gray-300 hover:text-red-500 text-xs transition cursor-pointer admin-only" title="Hapus Dokumen"><i class="fas fa-trash"></i></button>
+                const pagesCount = getDocPagesArray(n.summary).length;
+                const previewText = stripHtmlToPlain(n.summary || '').trim().slice(0, 150) || 'Dokumen masih kosong. Klik untuk mulai menulis...';
+                cardsHtml += `
+                    <div onclick="openStudyDocFullscreen('${n.id}')" class="bg-white rounded-2xl border border-gray-200 hover:border-primary hover:shadow-lg transition-all cursor-pointer overflow-hidden flex flex-col justify-between min-h-[250px] group">
+                        <!-- PREVIEW MINI KERTAS HVS -->
+                        <div class="bg-slate-100/80 p-3.5 flex-1 border-b border-gray-100 relative overflow-hidden">
+                            <div class="bg-white rounded-lg border border-gray-200 shadow-2xs p-3 h-36 overflow-hidden relative">
+                                <div class="text-[11px] font-extrabold text-gray-800 truncate mb-1.5">${n.title || 'Dokumen Tanpa Judul'}</div>
+                                <div class="text-[10px] text-gray-500 leading-relaxed line-clamp-5">${previewText}</div>
+                                <div class="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-white to-transparent"></div>
+                            </div>
+                            <span class="absolute bottom-2.5 right-3 text-[10px] font-bold bg-white/95 text-gray-600 px-2 py-0.5 rounded-md border border-gray-200 shadow-2xs">
+                                ${pagesCount} Hal
+                            </span>
                         </div>
-                        <p class="text-[10px] text-gray-400 font-semibold mt-1"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
+
+                        <!-- FOOTER KARTU DOCS -->
+                        <div class="p-3.5 bg-white flex items-center justify-between gap-2">
+                            <div class="min-w-0 flex-1">
+                                <h5 class="font-extrabold text-xs text-gray-800 group-hover:text-primary truncate">${n.title || 'Dokumen Tanpa Judul'}</h5>
+                                <p class="text-[10px] text-gray-400 font-semibold mt-0.5"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
+                            </div>
+                            <button onclick="event.stopPropagation(); deleteStudyDoc('${n.id}')" class="w-8 h-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition flex-shrink-0 cursor-pointer admin-only" title="Hapus Dokumen">
+                                <i class="fas fa-trash text-xs"></i>
+                            </button>
+                        </div>
                     </div>
                 `;
             });
 
-            if (notes.length === 0) {
-                listHtml = `<p class="text-xs text-gray-400 text-center py-6">Belum ada dokumen summary.</p>`;
-            }
+            let galleryHtml = `
+                <div class="flex justify-between items-center mb-5 flex-wrap gap-3">
+                    <div>
+                        <h4 class="font-extrabold text-gray-800 text-base">Dokumen Summary Belajar (${notes.length})</h4>
+                        <p class="text-xs text-gray-500">Klik dokumen untuk membuka editor full layar berformat kertas HVS.</p>
+                    </div>
+                    <button onclick="createNewStudyDoc('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer admin-only">
+                        <i class="fas fa-plus"></i> Buat Dokumen Baru
+                    </button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                    ${cardsHtml}
+                </div>
+            `;
 
-            return `
-                <div class="bg-slate-100 rounded-3xl border border-gray-200 shadow-sm overflow-hidden flex flex-col min-h-[75vh]">
-                    <!-- TOP MENU BAR ALA GOOGLE DOCS -->
-                    <div class="bg-white border-b border-gray-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                            <button onclick="toggleStudyDocSidebar()" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer" title="Tampilkan / Sembunyikan Daftar Dokumen">
-                                <i class="fas fa-columns mr-1"></i>${isStudyDocSidebarOpen ? 'Full View' : 'Daftar Docs'}
-                            </button>
-                            <button onclick="createNewStudyDoc('${prog.id}')" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-primary border border-blue-200 text-xs font-bold cursor-pointer admin-only">
-                                <i class="fas fa-file-medical mr-1"></i>Dokumen Baru
-                            </button>
+            // 2. FULLSCREEN HVS DOCS EDITOR (MUNCUL SAAT DOKUMEN DIBUKA / BARU DIBUAT)
+            const activeDoc = activeStudyDocId ? notes.find(n => n.id === activeStudyDocId) : null;
+            if (!activeDoc) return galleryHtml;
 
-                            <div class="w-px h-5 bg-gray-200 mx-1"></div>
+            const todayStr = new Date().toISOString().split('T')[0];
+            const pages = getDocPagesArray(activeDoc.summary);
+            const paperLabelMap = { a4: 'HVS A4 (210 × 297 mm)', f4: 'HVS F4 / Folio (215 × 330 mm)', letter: 'Letter (216 × 279 mm)' };
+            const paperLabel = paperLabelMap[currentHvsPaperSize] || 'HVS A4 (210 × 297 mm)';
 
-                            <!-- FORMAT TOOLBAR DOCS -->
-                            <button onmousedown="event.preventDefault(); execDocsCmd('undo')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Undo"><i class="fas fa-undo"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('redo')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Redo"><i class="fas fa-redo"></i></button>
+            let pagesHtml = '';
+            pages.forEach((pageContent, idx) => {
+                pagesHtml += `
+                    <div class="hvs-sheet paper-${currentHvsPaperSize} rounded-sm px-6 py-8 sm:px-16 sm:py-14 flex flex-col justify-between" data-page-idx="${idx}">
+                        <div>
+                            <!-- HEADER INFO HALAMAN HVS -->
+                            <div class="flex items-center justify-between text-[10px] font-bold text-gray-400 uppercase tracking-wider pb-3 mb-5 border-b border-gray-100 select-none">
+                                <span>${prog.name} • <span class="hvs-paper-badge">${paperLabel}</span></span>
+                                <div class="flex items-center gap-2">
+                                    <span>Halaman ${idx + 1} dari ${pages.length}</span>
+                                    ${pages.length > 1 ? `<button onclick="deleteHvsPage(${idx})" class="text-red-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50 transition cursor-pointer" title="Hapus Halaman Ini"><i class="fas fa-trash"></i></button>` : ''}
+                                </div>
+                            </div>
 
-                            <select onchange="execDocsCmd('formatBlock', this.value); this.value='P';" class="text-xs font-bold bg-gray-50 border border-gray-200 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer">
-                                <option value="P">Teks Normal</option>
-                                <option value="H1">Heading 1</option>
-                                <option value="H2">Heading 2</option>
-                                <option value="H3">Heading 3</option>
-                                <option value="BLOCKQUOTE">Kutipan</option>
-                            </select>
+                            ${idx === 0 ? `
+                                <input type="text" id="study-doc-title-sheet" value="${(activeDoc.title || '').replace(/"/g, '&quot;')}" oninput="syncDocTitleInputs(this.value)" placeholder="Judul Dokumen Summary..." class="w-full text-2xl sm:text-3xl font-extrabold text-gray-900 outline-none mb-2 placeholder-gray-300">
+                                <div class="text-xs text-gray-400 font-semibold mb-6 pb-3 border-b border-gray-100">
+                                    Tanggal: <span id="study-doc-date-display">${formatDate(activeDoc.date || todayStr)}</span>
+                                </div>
+                            ` : ''}
 
-                            <button onmousedown="event.preventDefault(); execDocsCmd('bold')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 font-bold text-xs cursor-pointer" title="Bold"><i class="fas fa-bold"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('italic')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Italic"><i class="fas fa-italic"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('underline')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Underline"><i class="fas fa-underline"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('strikeThrough')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Coret"><i class="fas fa-strikethrough"></i></button>
-
-                            <div class="w-px h-5 bg-gray-200 mx-1"></div>
-
-                            <button onmousedown="event.preventDefault(); execDocsCmd('insertUnorderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Bullet List"><i class="fas fa-list-ul"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('insertOrderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Numbered List"><i class="fas fa-list-ol"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('justifyLeft')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Rata Kiri"><i class="fas fa-align-left"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('justifyCenter')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Rata Tengah"><i class="fas fa-align-center"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('justifyFull')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Rata Kanan Kiri"><i class="fas fa-align-justify"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('hiliteColor', '#fef08a')" class="w-8 h-8 rounded-lg hover:bg-yellow-100 text-amber-600 text-xs cursor-pointer" title="Stabilo Kuning"><i class="fas fa-highlighter"></i></button>
-                            <button onmousedown="event.preventDefault(); execDocsCmd('insertHorizontalRule')" class="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-700 text-xs cursor-pointer" title="Garis Pemisah"><i class="fas fa-minus"></i></button>
+                            <!-- AREA KETIK KERTAS HVS -->
+                            <div contenteditable="true" oninput="queueAutoSaveStudyDoc()" placeholder="${idx === 0 ? 'Mulai menulis catatan summary belajar di atas kertas HVS ini...' : 'Lanjutkan catatan di halaman ' + (idx + 1) + '...'}" class="hvs-page-editor docs-editor min-h-[780px] text-sm sm:text-[15px] text-gray-800 leading-relaxed outline-none">${pageContent || ''}</div>
                         </div>
 
-                        <div class="flex items-center gap-2">
-                            <span id="docs-save-status" class="text-[11px] font-bold text-emerald-600 flex items-center">
-                                <i class="fas fa-check-circle text-emerald-500 mr-1"></i>Siap
+                        <!-- FOOTER NOMOR HALAMAN HVS -->
+                        <div class="pt-4 mt-8 border-t border-gray-100 flex justify-between items-center text-[10px] text-gray-400 font-semibold select-none">
+                            <span>LifeSpace Study Docs • ${prog.name}</span>
+                            <span>Halaman ${idx + 1}</span>
+                        </div>
+                    </div>
+                `;
+            });
+
+            const fullscreenOverlayHtml = `
+                <div id="study-docs-fullscreen" style="z-index: 100000050 !important;" class="fixed inset-0 bg-slate-200 flex flex-col">
+                    <!-- HEADER ATAS ALA GOOGLE DOCS -->
+                    <div class="bg-white border-b border-gray-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-2xs flex-shrink-0">
+                        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                            <button onclick="closeStudyDocFullscreen()" class="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer flex-shrink-0" title="Kembali ke Daftar Dokumen">
+                                <i class="fas fa-arrow-left text-primary"></i> <span class="hidden sm:inline">Kembali</span>
+                            </button>
+                            <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center text-base flex-shrink-0 shadow-sm">
+                                <i class="fas fa-file-alt"></i>
+                            </div>
+                            <div class="min-w-0 flex-1 max-w-md">
+                                <input type="text" id="study-doc-title" value="${(activeDoc.title || '').replace(/"/g, '&quot;')}" oninput="syncDocTitleInputs(this.value)" placeholder="Judul Dokumen..." class="w-full text-sm sm:text-base font-extrabold text-gray-800 outline-none border-b border-transparent focus:border-primary truncate">
+                                <div class="flex items-center gap-2 text-[11px] text-gray-400 font-semibold">
+                                    <span>${prog.name}</span>
+                                    <span>•</span>
+                                    <input type="date" id="study-doc-date" value="${safeDate(activeDoc.date) || todayStr}" onchange="document.getElementById('study-doc-date-display').innerText = formatDate(this.value); saveCurrentStudyDoc(false)" class="bg-transparent text-gray-500 font-bold outline-none cursor-pointer">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span id="docs-save-status" class="text-[11px] font-bold text-emerald-600 flex items-center mr-1">
+                                <i class="fas fa-check-circle text-emerald-500 mr-1"></i>Tersimpan
                             </span>
-                            <button onclick="saveCurrentStudyDoc(true)" class="px-3.5 py-1.5 bg-primary hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
+                            <button onclick="addHvsPage()" class="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition cursor-pointer">
+                                <i class="fas fa-file-medical mr-1"></i>+ Halaman
+                            </button>
+                            <button onclick="saveCurrentStudyDoc(true)" class="px-3.5 py-2 bg-primary hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
                                 <i class="fas fa-save mr-1"></i>Simpan
                             </button>
-                            <button onclick="exportStudyDocPDF('${prog.name.replace(/'/g, '')}')" class="px-3.5 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer">
+                            <button onclick="exportStudyDocPDF()" class="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer">
                                 <i class="fas fa-file-pdf mr-1"></i>Export PDF
                             </button>
                         </div>
                     </div>
 
-                    <!-- BODY AREA DOCS -->
-                    <div class="flex flex-1 overflow-hidden">
-                        <!-- SIDEBAR DAFTAR DOCS -->
-                        ${isStudyDocSidebarOpen ? `
-                            <div class="w-64 bg-white border-r border-gray-200 p-3 flex-shrink-0 overflow-y-auto custom-scrollbar space-y-2 hidden md:block">
-                                <p class="text-[11px] font-extrabold uppercase tracking-wider text-gray-400 px-1 mb-2">Daftar Dokumen (${notes.length})</p>
-                                ${listHtml}
-                            </div>
-                        ` : ''}
+                    <!-- TOOLBAR FORMATTING ALA GOOGLE DOCS -->
+                    <div class="bg-slate-50 border-b border-gray-200 px-3 sm:px-5 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar flex-shrink-0">
+                        <button onmousedown="event.preventDefault(); execDocsCmd('undo')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Undo"><i class="fas fa-undo"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('redo')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Redo"><i class="fas fa-redo"></i></button>
 
-                        <!-- KERTAS DOKUMEN PUTIH ALA GOOGLE DOCS -->
-                        <div class="flex-1 overflow-y-auto p-4 sm:p-8 custom-scrollbar">
-                            ${activeDoc ? `
-                                <div id="study-doc-print-area" class="max-w-[820px] mx-auto bg-white rounded-xl shadow-md border border-gray-200 p-6 sm:p-12 min-h-[680px]">
-                                    <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-6 border-b border-gray-100">
-                                        <span class="text-xs font-extrabold uppercase tracking-wider text-primary bg-blue-50 px-3 py-1 rounded-full">${prog.name}</span>
-                                        <div class="flex items-center gap-2 text-xs text-gray-500 font-semibold">
-                                            <i class="far fa-calendar-alt text-primary"></i>
-                                            <input type="date" id="study-doc-date" value="${safeDate(activeDoc.date) || todayStr}" onchange="saveCurrentStudyDoc(false)" class="border border-gray-200 rounded-lg px-2 py-1 text-xs font-bold text-gray-700 outline-none focus:border-primary">
-                                        </div>
-                                    </div>
+                        <div class="w-px h-5 bg-gray-300 mx-1 flex-shrink-0"></div>
 
-                                    <input type="text" id="study-doc-title" value="${(activeDoc.title || '').replace(/"/g, '&quot;')}" oninput="queueAutoSaveStudyDoc()" placeholder="Judul Summary / Catatan Belajar..." class="w-full text-2xl sm:text-3xl font-extrabold text-gray-900 outline-none mb-5 placeholder-gray-300 border-b border-transparent focus:border-blue-200 pb-2">
+                        <select onchange="changeHvsPaperSize(this.value)" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0" title="Ukuran Kertas HVS">
+                            <option value="a4" ${currentHvsPaperSize === 'a4' ? 'selected' : ''}>Kertas HVS A4</option>
+                            <option value="f4" ${currentHvsPaperSize === 'f4' ? 'selected' : ''}>Kertas HVS F4</option>
+                            <option value="letter" ${currentHvsPaperSize === 'letter' ? 'selected' : ''}>Kertas Letter</option>
+                        </select>
 
-                                    <div id="study-doc-editor" contenteditable="true" oninput="queueAutoSaveStudyDoc()" placeholder="Mulai menulis summary belajar hari ini... Gunakan toolbar di atas untuk Heading, Bold, Italic, Penomoran, atau Stabilo." class="docs-editor min-h-[480px] text-sm sm:text-base text-gray-700 leading-relaxed outline-none">${activeDoc.summary || ''}</div>
-                                </div>
-                            ` : `
-                                <div class="max-w-lg mx-auto bg-white rounded-3xl border border-dashed border-gray-300 p-12 text-center mt-10 shadow-2xs">
-                                    <div class="w-16 h-16 rounded-2xl bg-blue-50 text-primary flex items-center justify-center text-3xl mx-auto mb-4">
-                                        <i class="fas fa-file-alt"></i>
-                                    </div>
-                                    <h4 class="text-lg font-extrabold text-gray-800 mb-2">Ruang Catatan Summary Belajar</h4>
-                                    <p class="text-xs text-gray-500 mb-6 leading-relaxed">Buat dokumen catatan belajar bersih ala Google Docs dan export ke PDF kapan saja.</p>
-                                    <button onclick="createNewStudyDoc('${prog.id}')" class="px-6 py-2.5 bg-primary hover:bg-blue-800 text-white font-bold text-xs rounded-xl shadow-md transition cursor-pointer admin-only">
-                                        <i class="fas fa-plus mr-1.5"></i>Buat Dokumen Summary Pertama
-                                    </button>
-                                </div>
-                            `}
+                        <select onchange="execDocsCmd('formatBlock', this.value); this.value='P';" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0">
+                            <option value="P">Teks Normal</option>
+                            <option value="H1">Heading 1</option>
+                            <option value="H2">Heading 2</option>
+                            <option value="H3">Heading 3</option>
+                            <option value="BLOCKQUOTE">Kutipan</option>
+                        </select>
+
+                        <select onchange="execDocsCmd('fontSize', this.value)" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0" title="Ukuran Huruf">
+                            <option value="3">Ukuran 12pt</option>
+                            <option value="2">Kecil (10pt)</option>
+                            <option value="4">Sedang (14pt)</option>
+                            <option value="5">Besar (18pt)</option>
+                            <option value="6">Sangat Besar</option>
+                        </select>
+
+                        <div class="w-px h-5 bg-gray-300 mx-1 flex-shrink-0"></div>
+
+                        <button onmousedown="event.preventDefault(); execDocsCmd('bold')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-800 font-bold text-xs flex-shrink-0 cursor-pointer" title="Tebal (Ctrl+B)"><i class="fas fa-bold"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('italic')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-800 text-xs flex-shrink-0 cursor-pointer" title="Miring (Ctrl+I)"><i class="fas fa-italic"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('underline')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-800 text-xs flex-shrink-0 cursor-pointer" title="Garis Bawah (Ctrl+U)"><i class="fas fa-underline"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('strikeThrough')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-800 text-xs flex-shrink-0 cursor-pointer" title="Coret"><i class="fas fa-strikethrough"></i></button>
+
+                        <label class="w-8 h-8 rounded-lg hover:bg-gray-200 flex items-center justify-center cursor-pointer flex-shrink-0 relative" title="Warna Teks">
+                            <i class="fas fa-font text-xs text-blue-700"></i>
+                            <input type="color" onchange="execDocsCmd('foreColor', this.value)" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
+                        </label>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('hiliteColor', '#fef08a')" class="w-8 h-8 rounded-lg hover:bg-yellow-200 text-amber-600 text-xs flex-shrink-0 cursor-pointer" title="Stabilo Kuning"><i class="fas fa-highlighter"></i></button>
+
+                        <div class="w-px h-5 bg-gray-300 mx-1 flex-shrink-0"></div>
+
+                        <button onmousedown="event.preventDefault(); execDocsCmd('insertUnorderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Bullet List"><i class="fas fa-list-ul"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('insertOrderedList')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Penomoran (1, 2, 3)"><i class="fas fa-list-ol"></i></button>
+
+                        <div class="w-px h-5 bg-gray-300 mx-1 flex-shrink-0"></div>
+
+                        <button onmousedown="event.preventDefault(); execDocsCmd('justifyLeft')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Rata Kiri"><i class="fas fa-align-left"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('justifyCenter')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Rata Tengah"><i class="fas fa-align-center"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('justifyRight')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Rata Kanan"><i class="fas fa-align-right"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('justifyFull')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Rata Kanan Kiri"><i class="fas fa-align-justify"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('insertHorizontalRule')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Garis Pemisah"><i class="fas fa-minus"></i></button>
+                    </div>
+
+                    <!-- AREA KANVAS KERTAS HVS SCROLLABLE -->
+                    <div id="hvs-canvas-scroller" class="flex-1 overflow-y-auto hvs-canvas p-4 sm:p-8 custom-scrollbar">
+                        ${pagesHtml}
+
+                        <div class="max-w-[794px] mx-auto text-center pb-12">
+                            <button onclick="addHvsPage()" class="px-6 py-3 bg-white hover:bg-blue-50 text-primary border-2 border-dashed border-blue-300 hover:border-primary rounded-2xl text-xs font-extrabold shadow-sm transition cursor-pointer inline-flex items-center gap-2">
+                                <i class="fas fa-plus-circle text-base"></i> Tambah Halaman Kertas HVS Baru
+                            </button>
                         </div>
                     </div>
                 </div>
             `;
+
+            return galleryHtml + fullscreenOverlayHtml;
         }
 
-        function selectStudyDoc(docId) {
+        function syncDocTitleInputs(val) {
+            const topInp = document.getElementById('study-doc-title');
+            const sheetInp = document.getElementById('study-doc-title-sheet');
+            if (topInp && topInp.value !== val) topInp.value = val;
+            if (sheetInp && sheetInp.value !== val) sheetInp.value = val;
+            queueAutoSaveStudyDoc();
+        }
+
+        function openStudyDocFullscreen(docId) {
             activeStudyDocId = docId;
+            renderStudySchedule();
+        }
+
+        function closeStudyDocFullscreen() {
+            if (activeStudyDocId) {
+                saveCurrentStudyDoc(false);
+            }
+            activeStudyDocId = null;
             renderStudySchedule();
         }
 
@@ -4500,21 +4644,56 @@
             saveStudySilent('study_notes', 'add', newDoc, 'docs-save-status');
             renderStudySchedule();
             setTimeout(() => {
-                const titleEl = document.getElementById('study-doc-title');
-                if (titleEl) titleEl.focus();
-            }, 60);
+                const titleEl = document.getElementById('study-doc-title-sheet');
+                if (titleEl) { titleEl.focus(); titleEl.select(); }
+            }, 80);
+        }
+
+        function addHvsPage() {
+            if (!activeStudyDocId) return;
+            const doc = (appData.study_notes || []).find(n => n.id === activeStudyDocId);
+            if (!doc) return;
+
+            const currentCombined = collectDocPagesHtmlFromDom();
+            doc.summary = currentCombined + HVS_PAGE_MARKER + '';
+            saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
+            renderStudySchedule();
+
+            setTimeout(() => {
+                const editors = document.querySelectorAll('.hvs-page-editor');
+                if (editors.length > 0) {
+                    const lastEd = editors[editors.length - 1];
+                    lastEd.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    lastEd.focus();
+                }
+            }, 80);
+        }
+
+        function deleteHvsPage(pageIdx) {
+            if (!activeStudyDocId) return;
+            const doc = (appData.study_notes || []).find(n => n.id === activeStudyDocId);
+            if (!doc) return;
+
+            showConfirm('Hapus Halaman HVS', `Yakin ingin menghapus Halaman ${pageIdx + 1}?`, () => {
+                const editors = Array.from(document.querySelectorAll('.hvs-page-editor')).map(e => e.innerHTML);
+                if (editors.length <= 1) return;
+                editors.splice(pageIdx, 1);
+                doc.summary = editors.join(HVS_PAGE_MARKER);
+                saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
+                renderStudySchedule();
+            });
         }
 
         function queueAutoSaveStudyDoc() {
             const statusEl = document.getElementById('docs-save-status');
             if (statusEl) {
                 statusEl.innerHTML = `<i class="fas fa-pen text-gray-400 mr-1"></i>Mengetik...`;
-                statusEl.className = 'text-[11px] font-bold text-gray-500 flex items-center';
+                statusEl.className = 'text-[11px] font-bold text-gray-500 flex items-center mr-1';
             }
             clearTimeout(studySaveTimers['active_doc']);
             studySaveTimers['active_doc'] = setTimeout(() => {
                 saveCurrentStudyDoc(false);
-            }, 1000);
+            }, 900);
         }
 
         function saveCurrentStudyDoc(showToast = false) {
@@ -4522,65 +4701,75 @@
             const doc = (appData.study_notes || []).find(n => n.id === activeStudyDocId);
             if (!doc) return;
 
-            const titleEl = document.getElementById('study-doc-title');
+            const titleEl = document.getElementById('study-doc-title') || document.getElementById('study-doc-title-sheet');
             const dateEl = document.getElementById('study-doc-date');
-            const editorEl = document.getElementById('study-doc-editor');
 
             if (titleEl) doc.title = titleEl.value.trim() || 'Dokumen Tanpa Judul';
             if (dateEl) doc.date = dateEl.value;
-            if (editorEl) doc.summary = editorEl.innerHTML;
+            const combinedPages = collectDocPagesHtmlFromDom();
+            if (combinedPages !== undefined) doc.summary = combinedPages;
 
             saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
             if (showToast) {
-                showAlert('Tersimpan', 'Dokumen summary belajar berhasil disimpan.', 'success');
+                showAlert('Tersimpan', 'Dokumen summary HVS berhasil disimpan.', 'success');
             }
         }
 
         function deleteStudyDoc(docId) {
-            showConfirm('Hapus Dokumen', 'Yakin ingin menghapus dokumen summary belajar ini?', () => {
+            showConfirm('Hapus Dokumen', 'Yakin ingin menghapus dokumen summary belajar ini secara permanen?', () => {
                 saveStudySilent('study_notes', 'delete', { id: docId }, 'docs-save-status');
-                if (activeStudyDocId === docId) {
-                    const remaining = (appData.study_notes || []).filter(n => n.program_id === activeStudyProgramId);
-                    activeStudyDocId = remaining.length > 0 ? remaining[0].id : null;
-                }
+                if (activeStudyDocId === docId) activeStudyDocId = null;
                 renderStudySchedule();
             });
         }
 
-        function exportStudyDocPDF(programName) {
-            if (!activeStudyDocId) {
-                showAlert('Informasi', 'Buat atau pilih dokumen summary terlebih dahulu.', 'info');
-                return;
-            }
+        function exportStudyDocPDF() {
+            if (!activeStudyDocId) return;
             saveCurrentStudyDoc(false);
 
+            const prog = (appData.study_programs || []).find(p => p.id === activeStudyProgramId) || { name: 'Study Summary' };
             const titleVal = (document.getElementById('study-doc-title')?.value || 'Summary_Belajar').trim();
             const dateVal = document.getElementById('study-doc-date')?.value || '';
-            const contentHtml = document.getElementById('study-doc-editor')?.innerHTML || '';
+            const editors = Array.from(document.querySelectorAll('.hvs-page-editor'));
 
             const wrapper = document.createElement('div');
-            wrapper.style.padding = '28px';
             wrapper.style.fontFamily = "'Segoe UI', sans-serif";
             wrapper.style.color = '#1e293b';
-            wrapper.innerHTML = `
-                <div style="border-bottom: 2px solid #1e40af; padding-bottom: 12px; margin-bottom: 20px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase; letter-spacing: 1px;">${programName} • LifeSpace Study Summary</div>
-                    <h1 style="font-size: 22px; font-weight: 800; margin: 6px 0 4px 0; color: #0f172a;">${titleVal}</h1>
-                    <div style="font-size: 12px; color: #64748b;">Tanggal: ${formatDate(dateVal)}</div>
-                </div>
-                <div class="docs-editor" style="font-size: 13.5px; line-height: 1.75; color: #334155;">${contentHtml}</div>
-            `;
 
+            editors.forEach((ed, idx) => {
+                const pageDiv = document.createElement('div');
+                pageDiv.style.padding = '24px 28px';
+                if (idx < editors.length - 1) pageDiv.style.pageBreakAfter = 'always';
+
+                let headerBlock = '';
+                if (idx === 0) {
+                    headerBlock = `
+                        <div style="border-bottom: 2px solid #1e40af; padding-bottom: 12px; margin-bottom: 18px;">
+                            <div style="font-size: 10px; font-weight: 700; color: #1e40af; text-transform: uppercase; letter-spacing: 1px;">${prog.name} • LifeSpace Study Summary</div>
+                            <h1 style="font-size: 22px; font-weight: 800; margin: 6px 0 4px 0; color: #0f172a;">${titleVal}</h1>
+                            <div style="font-size: 11px; color: #64748b;">Tanggal: ${formatDate(dateVal)}</div>
+                        </div>
+                    `;
+                }
+
+                pageDiv.innerHTML = `
+                    ${headerBlock}
+                    <div class="docs-editor" style="font-size: 13.5px; line-height: 1.75; color: #334155;">${ed.innerHTML}</div>
+                `;
+                wrapper.appendChild(pageDiv);
+            });
+
+            const formatMap = { a4: 'a4', letter: 'letter', f4: [8.46, 12.99] };
             const safeFile = titleVal.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
             html2pdf().set({
-                margin: 0.6,
+                margin: 0.5,
                 filename: `${safeFile}.pdf`,
                 image: { type: 'jpeg', quality: 0.98 },
                 html2canvas: { scale: 2 },
-                jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' }
+                jsPDF: { unit: 'in', format: formatMap[currentHvsPaperSize] || 'a4', orientation: 'portrait' }
             }).from(wrapper).save();
         }
-
 
         // FUNGSI RENDER PENCATATAN KEUANGAN
         function renderFinance() {
