@@ -1136,6 +1136,7 @@
             { id: 'calendar', label: 'Kalender', icon: 'fa-calendar-alt', roles: ['admin', 'peserta'] },
             { id: 'notes', label: 'Catatan Pribadi', icon: 'fa-book-open', roles: ['admin', 'peserta'] },
             { id: 'study', label: 'Jadwal Belajar', icon: 'fa-book', roles: ['admin', 'peserta'] },
+            { id: 'health', label: 'Kesehatan 💪', icon: 'fa-heartbeat', roles: ['admin', 'peserta'] },
             { id: 'finance', label: 'Keuangan', icon: 'fa-wallet', roles: ['admin'] },
             { id: 'bills', label: 'Tagihan & Cicilan', icon: 'fa-file-invoice-dollar', roles: ['admin'] },
             { id: 'jobapps', label: 'Lamaran Kerja', icon: 'fa-briefcase', roles: ['admin'] },
@@ -2503,7 +2504,7 @@
                 elemen.classList.add('hide');
             }); 
             
-            const daftarTampilanKhusus = ['tasks', 'dashboard', 'study', 'finance', 'calendar', 'notes', 'goals', 'timer'];
+            const daftarTampilanKhusus = ['tasks', 'dashboard', 'study', 'health', 'finance', 'calendar', 'notes', 'goals', 'timer'];
             let idWadah = 'view-generic';
             if (daftarTampilanKhusus.includes(targetHash)) {
                 idWadah = 'view-' + targetHash;
@@ -2521,6 +2522,8 @@
                 renderTasks();
             } else if (targetHash === 'study') {
                 renderStudySchedule();
+            } else if (targetHash === 'health') {
+               renderHealthHub();
             } else if (targetHash === 'finance') {
                 renderFinance();
             } else if (targetHash === 'calendar') {
@@ -4769,6 +4772,901 @@
                 html2canvas: { scale: 2 },
                 jsPDF: { unit: 'in', format: formatMap[currentHvsPaperSize] || 'a4', orientation: 'portrait' }
             }).from(wrapper).save();
+        }
+        // =========================================================
+        // MODUL KESEHATAN CERDAS (SMART HEALTH HUB v3.1)
+        // Fitur: BMI/TDEE/Nutrisi, Diet & Log Kalori, Olahraga +
+        //        Wajib Jogging Weekend, & Tracker Puasa Senin-Kamis
+        // =========================================================
+        let activeHealthTab = 'overview'; // 'overview' | 'diet' | 'workout' | 'fasting'
+
+        function setHealthTab(tabName) {
+            activeHealthTab = tabName;
+            renderHealthHub();
+        }
+
+        function getHealthProfile() {
+            const list = appData.health_profile || [];
+            if (list.length > 0) return list[0];
+            return {
+                id: 'hp_main',
+                weight: 68,
+                height: 170,
+                age: 23,
+                gender: 'Pria',
+                activity_level: 'moderate',
+                goal_mode: 'diet', // 'diet' | 'maintain' | 'bulk'
+                weekly_workout_target: 4,
+                jogging_day: 'Sabtu & Minggu',
+                fasting_mon_thu: 'true'
+            };
+        }
+
+        // KALKULATOR CERDAS BMI, BMR, TDEE, NUTRISI & JADWAL OLAHRAGA
+        function calculateSmartHealthMetrics(prof) {
+            const w = Math.max(30, Number(prof.weight) || 68);
+            const h = Math.max(120, Number(prof.height) || 170);
+            const age = Math.max(12, Number(prof.age) || 23);
+            const isMale = String(prof.gender || 'Pria') === 'Pria';
+
+            // 1. BMI & Berat Ideal
+            const hMeter = h / 100;
+            const bmi = Number((w / (hMeter * hMeter)).toFixed(1));
+            let bmiStatus = 'Berat Ideal';
+            let bmiColor = 'text-emerald-600 bg-emerald-50 border-emerald-200';
+            if (bmi < 18.5) { bmiStatus = 'Berat Kurang (Underweight)'; bmiColor = 'text-amber-600 bg-amber-50 border-amber-200'; }
+            else if (bmi >= 25 && bmi < 30) { bmiStatus = 'Kelebihan Berat (Overweight)'; bmiColor = 'text-orange-600 bg-orange-50 border-orange-200'; }
+            else if (bmi >= 30) { bmiStatus = 'Obesitas (Perlu Diet Terukur)'; bmiColor = 'text-red-600 bg-red-50 border-red-200'; }
+
+            const idealMin = Math.round(18.5 * hMeter * hMeter);
+            const idealMax = Math.round(24.9 * hMeter * hMeter);
+
+            // 2. BMR (Mifflin-St Jeor) & TDEE
+            const bmr = Math.round((10 * w) + (6.25 * h) - (5 * age) + (isMale ? 5 : -161));
+            const actMultipliers = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725 };
+            const mult = actMultipliers[prof.activity_level || 'moderate'] || 1.55;
+            const tdee = Math.round(bmr * mult);
+
+            // 3. Target Kalori & Rekomendasi Olahraga Mingguan
+            const goal = prof.goal_mode || 'diet';
+            let targetCal = tdee;
+            let smartWorkoutCount = 3;
+            let goalLabel = 'Sehat & Stabil (Maintain)';
+
+            if (goal === 'diet') {
+                targetCal = Math.max(1300, tdee - 450);
+                smartWorkoutCount = bmi >= 25 ? 5 : 4;
+                goalLabel = 'Program Diet (Defisit Kalori)';
+            } else if (goal === 'bulk') {
+                targetCal = tdee + 300;
+                smartWorkoutCount = 4;
+                goalLabel = 'Naik Massa Otot (Surplus)';
+            } else {
+                targetCal = tdee;
+                smartWorkoutCount = 3;
+            }
+
+            const weeklyTarget = Number(prof.weekly_workout_target) || smartWorkoutCount;
+
+            // 4. Makronutrisi Harian (Protein, Karbo, Lemak) & Air Minum
+            const proteinG = Math.round(goal === 'diet' ? w * 1.8 : (goal === 'bulk' ? w * 2.0 : w * 1.5));
+            const fatG = Math.round((targetCal * 0.25) / 9);
+            const carbsG = Math.max(50, Math.round((targetCal - (proteinG * 4) - (fatG * 9)) / 4));
+            const waterLiters = Number(((w * 0.035) + 0.3).toFixed(1));
+            const waterGlasses = Math.round(waterLiters * 4);
+
+            return {
+                w, h, age, bmi, bmiStatus, bmiColor, idealMin, idealMax,
+                bmr, tdee, targetCal, proteinG, fatG, carbsG,
+                waterLiters, waterGlasses, smartWorkoutCount, weeklyTarget, goal, goalLabel
+            };
+        }
+
+        function getStartOfWeekDateStr() {
+            const now = new Date();
+            const day = now.getDay(); // 0=Min..6=Sab
+            const diff = now.getDate() - day + (day === 0 ? -6 : 1); // Senin minggu ini
+            const monday = new Date(now.getFullYear(), now.getMonth(), diff);
+            return `${monday.getFullYear()}-${String(monday.getMonth()+1).padStart(2,'0')}-${String(monday.getDate()).padStart(2,'0')}`;
+        }
+
+        function saveHealthSilent(sheetName, actionStr, dataObj) {
+            if (!appData[sheetName]) appData[sheetName] = [];
+            if (actionStr === 'add') {
+                if (!dataObj.id) dataObj.id = generateId();
+                appData[sheetName].push(dataObj);
+            } else if (actionStr === 'edit') {
+                const idx = appData[sheetName].findIndex(item => item.id === dataObj.id);
+                if (idx > -1) appData[sheetName][idx] = dataObj;
+                else appData[sheetName].push(dataObj);
+            } else if (actionStr === 'delete') {
+                appData[sheetName] = appData[sheetName].filter(item => item.id !== dataObj.id);
+            }
+            sessionStorage.setItem('appData', JSON.stringify(appData));
+
+            if (!IS_PREVIEW) {
+                fetch(GAS_URL, {
+                    method: 'POST',
+                    body: JSON.stringify({ action: 'mutate', sheet: sheetName, mutation: actionStr, data: dataObj })
+                }).catch(e => console.log('Health silent save err', e));
+            }
+        }
+
+        // ENTRY POINT UTAMA MENU KESEHATAN
+        function renderHealthHub() {
+            const container = document.getElementById('view-health');
+            if (!container) return;
+
+            const prof = getHealthProfile();
+            const m = calculateSmartHealthMetrics(prof);
+            const logs = appData.health_logs || [];
+            const now = new Date();
+            const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+            const dayOfWeek = now.getDay(); // 0=Min, 1=Sen, 4=Kam, 6=Sab
+            const isFastingEnabled = String(prof.fasting_mon_thu) === 'true';
+            const isTodayFastingDay = isFastingEnabled && (dayOfWeek === 1 || dayOfWeek === 4);
+            const jogDayPref = prof.jogging_day || 'Sabtu & Minggu';
+            const isTodayJoggingDay = (dayOfWeek === 6 && jogDayPref.includes('Sabtu')) || (dayOfWeek === 0 && jogDayPref.includes('Minggu'));
+
+            // Statistik Minggu Ini & Hari Ini
+            const weekStart = getStartOfWeekDateStr();
+            const weekWorkouts = logs.filter(l => l.log_type === 'workout' && safeDate(l.date) >= weekStart);
+            const hasWeekendJog = weekWorkouts.some(l => String(l.title || '').toLowerCase().includes('jogging'));
+            const todayMeals = logs.filter(l => l.log_type === 'meal' && safeDate(l.date) === todayStr);
+            const todayCalIn = todayMeals.reduce((s, x) => s + (Number(x.calories) || 0), 0);
+            const todayProtIn = todayMeals.reduce((s, x) => s + (Number(x.protein) || 0), 0);
+            const todayCarbIn = todayMeals.reduce((s, x) => s + (Number(x.carbs) || 0), 0);
+            const todayFatIn = todayMeals.reduce((s, x) => s + (Number(x.fat) || 0), 0);
+            const calRemain = m.targetCal - todayCalIn;
+
+            let tabBodyHtml = '';
+            if (activeHealthTab === 'overview') {
+                tabBodyHtml = buildHealthOverviewHtml(prof, m, todayCalIn, todayProtIn, todayCarbIn, todayFatIn, calRemain, weekWorkouts, hasWeekendJog, isTodayFastingDay, isTodayJoggingDay);
+            } else if (activeHealthTab === 'diet') {
+                tabBodyHtml = buildHealthDietHtml(prof, m, todayMeals, todayCalIn, todayProtIn, todayCarbIn, todayFatIn, calRemain, isTodayFastingDay);
+            } else if (activeHealthTab === 'workout') {
+                tabBodyHtml = buildHealthWorkoutHtml(prof, m, weekWorkouts, hasWeekendJog, isFastingEnabled, logs);
+            } else {
+                tabBodyHtml = buildHealthFastingHtml(prof, logs, todayStr, isFastingEnabled);
+            }
+
+            // Banner Dinamis Hari Ini
+            let smartBanner = '';
+            if (isTodayFastingDay) {
+                smartBanner = `
+                    <div class="mb-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white p-4 rounded-2xl shadow-md flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center text-xl flex-shrink-0">🌙</div>
+                            <div>
+                                <h4 class="font-extrabold text-sm sm:text-base">Hari Ini Jadwal Puasa Sunnah Senin-Kamis!</h4>
+                                <p class="text-xs text-emerald-100">Sistem diet otomatis menyesuaikan pembagian kalori ke porsi <strong>Sahur &amp; Berbuka</strong>.</p>
+                            </div>
+                        </div>
+                        <button onclick="setHealthTab('fasting')" class="px-4 py-2 bg-white text-emerald-800 rounded-xl text-xs font-extrabold shadow-sm hover:bg-emerald-50 cursor-pointer flex-shrink-0">
+                            Cek Tracker Puasa &rarr;
+                        </button>
+                    </div>
+                `;
+            } else if (isTodayJoggingDay && !hasWeekendJog) {
+                smartBanner = `
+                    <div class="mb-5 bg-gradient-to-r from-orange-500 to-rose-600 text-white p-4 rounded-2xl shadow-md flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center text-xl flex-shrink-0">🏃‍♂️</div>
+                            <div>
+                                <h4 class="font-extrabold text-sm sm:text-base">Waktunya Jogging Wajib Weekend!</h4>
+                                <p class="text-xs text-orange-100">Target minimal 30-45 menit hari ini agar jantung sehat sampai hari tua.</p>
+                            </div>
+                        </div>
+                        <button onclick="quickLogWeekendJogging()" class="px-4 py-2 bg-white text-rose-700 rounded-xl text-xs font-extrabold shadow-sm hover:bg-rose-50 cursor-pointer flex-shrink-0 admin-only">
+                            <i class="fas fa-check mr-1"></i>Catat Jogging Sekarang
+                        </button>
+                    </div>
+                `;
+            }
+
+            container.innerHTML = `
+                <!-- HERO HEADER KESEHATAN -->
+                <div class="bg-gradient-to-br from-emerald-900 via-teal-900 to-slate-900 rounded-3xl p-6 text-white shadow-xl mb-5 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 relative overflow-hidden">
+                    <div class="absolute -right-10 -top-10 w-56 h-56 bg-emerald-400/20 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="relative z-10">
+                        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-[11px] font-bold uppercase tracking-wider text-emerald-200 mb-2">
+                            <i class="fas fa-heartbeat text-rose-400"></i> Investasi Kesehatan Hari Tua
+                        </span>
+                        <h2 class="text-2xl md:text-3xl font-extrabold leading-tight">Smart Health &amp; Diet Planner</h2>
+                        <p class="text-xs md:text-sm text-emerald-100 mt-1">Mode Aktif: <strong>${m.goalLabel}</strong> • TB ${m.h} cm / BB ${m.w} kg • BMI <strong>${m.bmi}</strong></p>
+                    </div>
+                    <div class="relative z-10 flex gap-2 flex-wrap w-full md:w-auto">
+                        <button onclick="openHealthProfileModal()" class="px-4 py-2.5 bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl text-xs font-extrabold shadow-md transition flex items-center gap-2 cursor-pointer admin-only">
+                            <i class="fas fa-sliders-h"></i> Atur BB / TB &amp; Target
+                        </button>
+                    </div>
+                </div>
+
+                ${smartBanner}
+
+                <!-- 4 TAB UTAMA KESEHATAN -->
+                <div class="bg-white p-1.5 rounded-2xl border border-gray-200 shadow-2xs flex flex-wrap gap-1.5 mb-6">
+                    <button onclick="setHealthTab('overview')" class="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs md:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${activeHealthTab === 'overview' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}">
+                        <i class="fas fa-chart-pie"></i> Dashboard &amp; Nutrisi
+                    </button>
+                    <button onclick="setHealthTab('diet')" class="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs md:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${activeHealthTab === 'diet' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}">
+                        <i class="fas fa-utensils"></i> Diet &amp; Asupan
+                    </button>
+                    <button onclick="setHealthTab('workout')" class="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs md:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${activeHealthTab === 'workout' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}">
+                        <i class="fas fa-running"></i> Olahraga &amp; Jogging
+                    </button>
+                    <button onclick="setHealthTab('fasting')" class="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl text-xs md:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 ${activeHealthTab === 'fasting' ? 'bg-emerald-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}">
+                        <i class="fas fa-moon"></i> Puasa Senin-Kamis
+                    </button>
+                </div>
+
+                <div>${tabBodyHtml}</div>
+            `;
+            enforceRoles();
+        }
+
+        // TAB 1: DASHBOARD & REKOMENDASI NUTRISI HARIAN
+        function buildHealthOverviewHtml(prof, m, calIn, protIn, carbIn, fatIn, calRemain, weekWorkouts, hasWeekendJog) {
+            const calPct = Math.min(100, Math.round((calIn / m.targetCal) * 100));
+            const protPct = Math.min(100, Math.round((protIn / m.proteinG) * 100));
+            const carbPct = Math.min(100, Math.round((carbIn / m.carbsG) * 100));
+            const fatPct = Math.min(100, Math.round((fatIn / m.fatG) * 100));
+
+            return `
+                <!-- 4 KARTU KPI UTAMA -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="text-xs font-bold text-gray-500 uppercase">Indeks Massa Tubuh (BMI)</span>
+                            <i class="fas fa-weight text-emerald-600 text-lg"></i>
+                        </div>
+                        <div class="text-3xl font-extrabold text-gray-800 font-mono">${m.bmi}</div>
+                        <span class="inline-block mt-2 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${m.bmiColor}">${m.bmiStatus}</span>
+                        <p class="text-[11px] text-gray-400 font-semibold mt-2">Berat Ideal TB ${m.h} cm: <strong>${m.idealMin}–${m.idealMax} kg</strong></p>
+                    </div>
+
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="text-xs font-bold text-gray-500 uppercase">Kalori Hari Ini</span>
+                            <i class="fas fa-fire-alt text-orange-500 text-lg"></i>
+                        </div>
+                        <div class="text-3xl font-extrabold text-gray-800 font-mono">${calIn} <span class="text-sm font-bold text-gray-400">/ ${m.targetCal}</span></div>
+                        <div class="w-full bg-gray-100 rounded-full h-2 mt-2.5 overflow-hidden">
+                            <div class="${calRemain < 0 ? 'bg-red-500' : 'bg-orange-500'} h-2 rounded-full transition-all" style="width:${calPct}%"></div>
+                        </div>
+                        <p class="text-[11px] font-bold mt-2 ${calRemain < 0 ? 'text-red-600' : 'text-emerald-600'}">
+                            ${calRemain >= 0 ? `Sisa kuota: ${calRemain} kkal` : `Kelebihan: ${Math.abs(calRemain)} kkal`}
+                        </p>
+                    </div>
+
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="text-xs font-bold text-gray-500 uppercase">Olahraga Minggu Ini</span>
+                            <i class="fas fa-running text-blue-600 text-lg"></i>
+                        </div>
+                        <div class="text-3xl font-extrabold text-gray-800 font-mono">${weekWorkouts.length} <span class="text-sm font-bold text-gray-400">/ ${m.weeklyTarget}x</span></div>
+                        <span class="inline-block mt-2 px-2.5 py-0.5 rounded-lg text-[11px] font-bold border ${hasWeekendJog ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}">
+                            ${hasWeekendJog ? '✓ Jogging Weekend Selesai' : '⏳ Belum Jogging Weekend'}
+                        </span>
+                        <p class="text-[11px] text-gray-400 font-semibold mt-2">Wajib Jogging: <strong>${prof.jogging_day || 'Sabtu & Minggu'}</strong></p>
+                    </div>
+
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-start mb-2">
+                            <span class="text-xs font-bold text-gray-500 uppercase">Kebutuhan Air &amp; BMR</span>
+                            <i class="fas fa-tint text-cyan-500 text-lg"></i>
+                        </div>
+                        <div class="text-3xl font-extrabold text-cyan-700 font-mono">${m.waterLiters} L</div>
+                        <p class="text-xs text-gray-600 font-bold mt-1">± ${m.waterGlasses} Gelas Air / Hari</p>
+                        <p class="text-[11px] text-gray-400 font-semibold mt-2">BMR: ${m.bmr} kkal • TDEE: ${m.tdee} kkal</p>
+                    </div>
+                </div>
+
+                <!-- REKOMENDASI NUTRISI HARIAN (MAKRO) -->
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <div class="lg:col-span-7 bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-center mb-4">
+                            <div>
+                                <h3 class="font-extrabold text-gray-800 text-base">Rekomendasi Nutrisi Harian</h3>
+                                <p class="text-xs text-gray-500">Dihitung otomatis dari TB ${m.h} cm, BB ${m.w} kg, dan target ${m.goalLabel}.</p>
+                            </div>
+                            <button onclick="setHealthTab('diet')" class="text-xs font-extrabold text-emerald-700 hover:underline cursor-pointer">Catat Makan &rarr;</button>
+                        </div>
+
+                        <div class="space-y-4">
+                            <div>
+                                <div class="flex justify-between text-xs font-bold mb-1">
+                                    <span class="text-gray-700"><i class="fas fa-drumstick-bite text-rose-500 mr-1.5"></i>Protein (Jaga Otot &amp; Kenyang Lebih Lama)</span>
+                                    <span class="font-mono text-gray-800">${protIn}g / <strong>${m.proteinG}g</strong></span>
+                                </div>
+                                <div class="w-full bg-gray-100 h-3 rounded-full overflow-hidden">
+                                    <div class="bg-rose-500 h-3 rounded-full transition-all" style="width:${protPct}%"></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs font-bold mb-1">
+                                    <span class="text-gray-700"><i class="fas fa-bread-slice text-amber-500 mr-1.5"></i>Karbohidrat Kompleks (Sumber Energi Utama)</span>
+                                    <span class="font-mono text-gray-800">${carbIn}g / <strong>${m.carbsG}g</strong></span>
+                                </div>
+                                <div class="w-full bg-gray-100 h-3 rounded-full overflow-hidden">
+                                    <div class="bg-amber-500 h-3 rounded-full transition-all" style="width:${carbPct}%"></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div class="flex justify-between text-xs font-bold mb-1">
+                                    <span class="text-gray-700"><i class="fas fa-seedling text-emerald-500 mr-1.5"></i>Lemak Sehat (Hormon &amp; Kesehatan Jantung)</span>
+                                    <span class="font-mono text-gray-800">${fatIn}g / <strong>${m.fatG}g</strong></span>
+                                </div>
+                                <div class="w-full bg-gray-100 h-3 rounded-full overflow-hidden">
+                                    <div class="bg-emerald-500 h-3 rounded-full transition-all" style="width:${fatPct}%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-5 bg-white p-6 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                        <div>
+                            <h3 class="font-extrabold text-gray-800 text-base mb-3"><i class="fas fa-lightbulb text-amber-500 mr-1.5"></i>Rekomendasi Cerdas Sistem</h3>
+                            <ul class="space-y-2.5 text-xs text-gray-700 leading-relaxed">
+                                <li class="p-3 rounded-xl bg-emerald-50 border border-emerald-100">
+                                    <strong>Olahraga Ideal:</strong> Sistem menyarankan <strong>${m.weeklyTarget}x olahraga/minggu</strong> dengan minimal <strong>Jogging di ${prof.jogging_day || 'Sabtu & Minggu'}</strong> (30–45 menit) untuk daya tahan jantung jangka panjang.
+                                </li>
+                                <li class="p-3 rounded-xl bg-blue-50 border border-blue-100">
+                                    <strong>Strategi Diet:</strong> Fokus penuhi <strong>${m.proteinG}g protein/hari</strong> (telur, dada ayam, ikan, tempe, tahu) dan batasi gula cair agar lemak turun tanpa kehilangan massa otot.
+                                </li>
+                                <li class="p-3 rounded-xl bg-teal-50 border border-teal-100">
+                                    <strong>Puasa Senin-Kamis:</strong> ${String(prof.fasting_mon_thu) === 'true' ? 'Aktif! Membantu regenerasi sel (autofagi) & mengontrol sensitivitas insulin.' : 'Belum diaktifkan. Aktifkan di Pengaturan Profil untuk jadwal otomatis.'}
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // TAB 2: FITUR DIET & PEMETAAN ASUPAN HARIAN
+        function buildHealthDietHtml(prof, m, todayMeals, calIn, protIn, carbIn, fatIn, calRemain, isTodayFastingDay) {
+            const mealSplits = isTodayFastingDay ? [
+                { name: 'Sahur (Wajib Tinggi Protein & Serat)', pct: 40, icon: '🌙', color: 'border-indigo-400 bg-indigo-50/50' },
+                { name: 'Takjil / Berbuka Ringan (Kurma & Air)', pct: 15, icon: '🌴', color: 'border-amber-400 bg-amber-50/50' },
+                { name: 'Makan Utama Berbuka (Setelah Maghrib)', pct: 35, icon: '🍽️', color: 'border-emerald-400 bg-emerald-50/50' },
+                { name: 'Snack Malam / Setelah Tarawih/Isya', pct: 10, icon: '🥛', color: 'border-blue-400 bg-blue-50/50' }
+            ] : [
+                { name: 'Sarapan Pagi', pct: 25, icon: '🌅', color: 'border-amber-400 bg-amber-50/50' },
+                { name: 'Makan Siang', pct: 35, icon: '☀️', color: 'border-emerald-400 bg-emerald-50/50' },
+                { name: 'Makan Malam', pct: 25, icon: '🌙', color: 'border-indigo-400 bg-indigo-50/50' },
+                { name: 'Snack Sehat / Buah', pct: 15, icon: '🍎', color: 'border-rose-400 bg-rose-50/50' }
+            ];
+
+            let splitCards = mealSplits.map(sp => {
+                const spCal = Math.round(m.targetCal * (sp.pct / 100));
+                const spProt = Math.round(m.proteinG * (sp.pct / 100));
+                const spCarb = Math.round(m.carbsG * (sp.pct / 100));
+                return `
+                    <div class="p-4 rounded-2xl border-l-4 ${sp.color} border border-gray-200 shadow-2xs">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="font-extrabold text-xs text-gray-800">${sp.icon} ${sp.name}</span>
+                            <span class="text-[11px] font-bold text-gray-500">${sp.pct}%</span>
+                        </div>
+                        <div class="text-xl font-extrabold text-gray-900 font-mono">${spCal} kkal</div>
+                        <p class="text-[11px] text-gray-600 font-semibold mt-1">Protein ~${spProt}g • Karbo ~${spCarb}g</p>
+                    </div>
+                `;
+            }).join('');
+
+            // Preset Makanan Cepat
+            const presets = [
+                { name: 'Nasi Merah + Dada Ayam Panggang + Sayur', cal: 450, p: 38, c: 48, f: 10 },
+                { name: '2 Telur Rebus + Roti Gandum', cal: 280, p: 18, c: 26, f: 11 },
+                { name: 'Oatmeal + Pisang + Susu Low Fat', cal: 320, p: 14, c: 52, f: 6 },
+                { name: 'Tempe + Tahu Bacem/Rebus + Lalapan', cal: 260, p: 20, c: 18, f: 12 },
+                { name: '3 Butir Kurma + Air Putih (Takjil)', cal: 120, p: 1, c: 30, f: 0 },
+                { name: 'Ikan Bakar + Nasi Putih 100g + Tumis Kangkung', cal: 430, p: 34, c: 45, f: 12 }
+            ];
+
+            let presetBtns = presets.map((pr, i) => `
+                <button onclick="quickAddMealPreset(${i})" class="text-left p-2.5 rounded-xl bg-gray-50 hover:bg-emerald-50 border border-gray-200 hover:border-emerald-300 transition cursor-pointer admin-only">
+                    <div class="font-bold text-xs text-gray-800 truncate">${pr.name}</div>
+                    <div class="text-[10px] font-mono font-bold text-emerald-700 mt-0.5">${pr.cal} kkal • P:${pr.p}g C:${pr.c}g F:${pr.f}g</div>
+                </button>
+            `).join('');
+            window._healthMealPresets = presets;
+
+            let logRows = todayMeals.map(item => `
+                <tr class="border-b border-gray-100 hover:bg-gray-50">
+                    <td class="p-3.5 font-bold text-gray-800 text-xs sm:text-sm">${item.title}</td>
+                    <td class="p-3.5 font-mono font-bold text-orange-600 text-xs sm:text-sm">${item.calories || 0} kkal</td>
+                    <td class="p-3.5 text-xs text-gray-600 font-mono">P:${item.protein||0}g • C:${item.carbs||0}g • F:${item.fat||0}g</td>
+                    <td class="p-3.5 text-xs text-gray-500">${item.notes || '-'}</td>
+                    <td class="p-3.5 text-center admin-only">
+                        <button onclick="deleteHealthLog('${item.id}')" class="text-red-500 hover:bg-red-50 p-1.5 rounded-lg cursor-pointer"><i class="fas fa-trash text-xs"></i></button>
+                    </td>
+                </tr>
+            `).join('');
+
+            if (todayMeals.length === 0) {
+                logRows = `<tr><td colspan="5" class="p-8 text-center text-xs text-gray-400">Belum ada asupan makanan dicatat hari ini. Klik preset cepat atau tombol + Catat Makanan.</td></tr>`;
+            }
+
+            return `
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm mb-6">
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                        <div>
+                            <h3 class="font-extrabold text-gray-800 text-base">Pemetaan Asupan Harian ${isTodayFastingDay ? '(Mode Puasa Senin-Kamis 🌙)' : '(Mode Hari Biasa)'}</h3>
+                            <p class="text-xs text-gray-500">Total Target: <strong>${m.targetCal} kkal</strong> • Sudah Masuk: <strong>${calIn} kkal</strong> • ${calRemain >= 0 ? `Sisa <strong>${calRemain} kkal</strong>` : `<span class="text-red-600">Lebih ${Math.abs(calRemain)} kkal</span>`}</p>
+                        </div>
+                        <button onclick="openAddMealModal()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer admin-only">
+                            <i class="fas fa-plus mr-1.5"></i>Catat Makanan Custom
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        ${splitCards}
+                    </div>
+                </div>
+
+                <!-- PRESET MAKANAN SEHAT 1-KLIK -->
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm mb-6">
+                    <h4 class="font-extrabold text-gray-800 text-sm mb-3"><i class="fas fa-bolt text-amber-500 mr-1.5"></i>Tambah Cepat Menu Sehat (1 Klik)</h4>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        ${presetBtns}
+                    </div>
+                </div>
+
+                <!-- TABEL ASUPAN HARI INI -->
+                <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
+                        <h4 class="font-extrabold text-gray-800 text-sm">Log Makanan Hari Ini (${todayMeals.length})</h4>
+                        <span class="text-xs font-mono font-bold text-gray-600">Total: ${calIn} kkal (P:${protIn}g C:${carbIn}g F:${fatIn}g)</span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left">
+                            <thead class="bg-emerald-50 text-emerald-900 text-[11px] uppercase font-extrabold">
+                                <tr>
+                                    <th class="p-3.5">Menu Makanan</th>
+                                    <th class="p-3.5">Kalori</th>
+                                    <th class="p-3.5">Makro (P/C/F)</th>
+                                    <th class="p-3.5">Waktu / Catatan</th>
+                                    <th class="p-3.5 text-center admin-only">Hapus</th>
+                                </tr>
+                            </thead>
+                            <tbody>${logRows}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        }
+
+        // TAB 3: OLAHRAGA MINGGUAN & JOGGING WAJIB SABTU/MINGGU
+        function buildHealthWorkoutHtml(prof, m, weekWorkouts, hasWeekendJog, isFastingEnabled, allLogs) {
+            const jogPref = prof.jogging_day || 'Sabtu & Minggu';
+            // Generator Rencana Mingguan Cerdas
+            const weeklyPlan = [
+                { day: 'Senin', act: isFastingEnabled ? 'Jalan Santai / Stretching Sore (Ringan - Hari Puasa)' : 'Latihan Kekuatan Tubuh (Push-up, Squat, Plank 25 mnt)', badge: isFastingEnabled ? 'Ringan' : 'Kekuatan' },
+                { day: 'Selasa', act: 'Kardio Ringan / Skipping / Sepeda (30 mnt)', badge: 'Kardio' },
+                { day: 'Rabu', act: m.weeklyTarget >= 4 ? 'Core & Mobility / Bodyweight Workout (30 mnt)' : 'Active Rest / Jalan Kaki 7.000 Langkah', badge: m.weeklyTarget >= 4 ? 'Kekuatan' : 'Istirahat Aktif' },
+                { day: 'Kamis', act: isFastingEnabled ? 'Stretching / Yoga Ringan Jelang Buka (Hari Puasa)' : 'Upper Body / Brisk Walking (30 mnt)', badge: isFastingEnabled ? 'Ringan' : 'Aktif' },
+                { day: 'Jumat', act: 'Pemulihan Otot (Rest Day) & Persiapan Jogging Weekend', badge: 'Rest Day' },
+                { day: 'Sabtu', act: jogPref.includes('Sabtu') ? '🏃‍♂️ WAJIB JOGGING WEEKEND (Min. 30-45 Menit / 3-5 KM)' : 'Latihan Bebas / Jalan Santai', badge: jogPref.includes('Sabtu') ? 'WAJIB JOGGING' : 'Opsional', highlight: jogPref.includes('Sabtu') },
+                { day: 'Minggu', act: jogPref.includes('Minggu') ? '🏃‍♂️ WAJIB JOGGING WEEKEND (Min. 30-45 Menit / 3-5 KM)' : 'Active Rest / Recovery Stretching', badge: jogPref.includes('Minggu') ? 'WAJIB JOGGING' : 'Recovery', highlight: jogPref.includes('Minggu') }
+            ];
+
+            let planHtml = weeklyPlan.map(p => `
+                <div class="p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${p.highlight ? 'bg-orange-50/80 border-orange-300' : 'bg-gray-50 border-gray-200'}">
+                    <div>
+                        <span class="font-extrabold text-xs uppercase ${p.highlight ? 'text-orange-700' : 'text-gray-800'}">${p.day}</span>
+                        <p class="text-xs text-gray-700 font-semibold mt-0.5">${p.act}</p>
+                    </div>
+                    <span class="text-[10px] font-extrabold px-2.5 py-1 rounded-lg w-max ${p.highlight ? 'bg-orange-600 text-white' : 'bg-white text-gray-600 border border-gray-200'}">${p.badge}</span>
+                </div>
+            `).join('');
+
+            const allWorkouts = allLogs.filter(l => l.log_type === 'workout').sort((a, b) => new Date(safeDate(b.date)) - new Date(safeDate(a.date))).slice(0, 15);
+            let historyRows = allWorkouts.map(w => `
+                <tr class="border-b border-gray-100 hover:bg-gray-50">
+                    <td class="p-3.5 text-xs font-bold text-gray-600">${formatDate(w.date)}</td>
+                    <td class="p-3.5 text-xs sm:text-sm font-extrabold text-gray-800">${w.title}</td>
+                    <td class="p-3.5 text-xs font-mono font-bold text-blue-700">${w.duration_min || 30} mnt</td>
+                    <td class="p-3.5 text-xs font-mono font-bold text-orange-600">-${w.calories || 0} kkal</td>
+                    <td class="p-3.5 text-xs text-gray-500">${w.notes || '-'}</td>
+                    <td class="p-3.5 text-center admin-only">
+                        <button onclick="deleteHealthLog('${w.id}')" class="text-red-500 hover:bg-red-50 p-1.5 rounded-lg cursor-pointer"><i class="fas fa-trash text-xs"></i></button>
+                    </td>
+                </tr>
+            `).join('');
+
+            if (allWorkouts.length === 0) {
+                historyRows = `<tr><td colspan="6" class="p-8 text-center text-xs text-gray-400">Belum ada riwayat olahraga. Mulai catat latihanmu hari ini!</td></tr>`;
+            }
+
+            return `
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 mb-6">
+                    <div class="lg:col-span-7 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <div class="flex justify-between items-center mb-4 flex-wrap gap-2">
+                            <div>
+                                <h3 class="font-extrabold text-gray-800 text-base">Pola Olahraga Cerdas Mingguan</h3>
+                                <p class="text-xs text-gray-500">Target: <strong>${m.weeklyTarget}x / minggu</strong> • Wajib Jogging: <strong>${jogPref}</strong></p>
+                            </div>
+                            <span class="px-3 py-1 rounded-xl text-xs font-extrabold ${hasWeekendJog ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-orange-800'}">
+                                Minggu ini: ${weekWorkouts.length}/${m.weeklyTarget}x
+                            </span>
+                        </div>
+                        <div class="space-y-2">${planHtml}</div>
+                    </div>
+
+                    <div class="lg:col-span-5 bg-white p-5 rounded-2xl border border-gray-200 shadow-sm flex flex-col justify-between">
+                        <div>
+                            <h3 class="font-extrabold text-gray-800 text-base mb-2">Catat Olahraga Cepat</h3>
+                            <p class="text-xs text-gray-500 mb-4">Setiap sesi yang dicatat otomatis menambah progres olahraga mingguanmu.</p>
+                            <div class="space-y-2.5">
+                                <button onclick="quickLogWeekendJogging()" class="w-full py-3 px-4 bg-gradient-to-r from-orange-500 to-rose-600 hover:from-orange-600 hover:to-rose-700 text-white font-extrabold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer admin-only">
+                                    <i class="fas fa-running text-base"></i> Catat Jogging Weekend (35 Menit / ~320 kkal)
+                                </button>
+                                <button onclick="openAddWorkoutModal()" class="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer admin-only">
+                                    <i class="fas fa-plus"></i> Catat Olahraga Lainnya (Gym, Push-up, Sepeda, dll.)
+                                </button>
+                            </div>
+                        </div>
+                        <div class="mt-5 p-4 rounded-xl bg-blue-50 border border-blue-100 text-xs text-blue-900 leading-relaxed">
+                            <strong>Kenapa Jogging Sabtu/Minggu Wajib?</strong><br>
+                            Jogging rutin minimal 1–2x di akhir pekan menjaga elastisitas pembuluh darah, kapasitas paru-paru (VO2 Max), dan membakar lemak viseral sebagai investasi kebugaran di usia 50+ tahun.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-gray-100 bg-gray-50">
+                        <h4 class="font-extrabold text-gray-800 text-sm">Riwayat Olahraga Terbaru</h4>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left">
+                            <thead class="bg-blue-50 text-blue-900 text-[11px] uppercase font-extrabold">
+                                <tr>
+                                    <th class="p-3.5">Tanggal</th>
+                                    <th class="p-3.5">Jenis Olahraga</th>
+                                    <th class="p-3.5">Durasi</th>
+                                    <th class="p-3.5">Kalori Terbakar</th>
+                                    <th class="p-3.5">Catatan</th>
+                                    <th class="p-3.5 text-center admin-only">Hapus</th>
+                                </tr>
+                            </thead>
+                            <tbody>${historyRows}</tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        }
+
+        // TAB 4: TRACKER PUASA SENIN-KAMIS
+        function buildHealthFastingHtml(prof, allLogs, todayStr, isFastingEnabled) {
+            const fastingLogs = allLogs.filter(l => l.log_type === 'fasting');
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = now.getMonth();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const monthName = now.toLocaleString('id-ID', { month: 'long', year: 'numeric' });
+
+            // Generate semua tanggal Senin (1) dan Kamis (4) bulan ini
+            const monThuDates = [];
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dt = new Date(year, month, d);
+                const dow = dt.getDay();
+                if (dow === 1 || dow === 4) {
+                    const dStr = `${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+                    const existing = fastingLogs.find(f => safeDate(f.date) === dStr);
+                    monThuDates.push({
+                        dateStr: dStr,
+                        dayName: dow === 1 ? 'Senin' : 'Kamis',
+                        isToday: dStr === todayStr,
+                        isPast: dStr < todayStr,
+                        log: existing || null
+                    });
+                }
+            }
+
+            const doneThisMonth = monThuDates.filter(x => x.log && x.log.status === 'Selesai').length;
+            const totalDoneAll = fastingLogs.filter(x => x.status === 'Selesai').length;
+
+            let cardsHtml = monThuDates.map(item => {
+                const isDone = item.log && item.log.status === 'Selesai';
+                return `
+                    <div class="p-4 rounded-2xl border flex items-center justify-between gap-3 transition ${isDone ? 'bg-emerald-50 border-emerald-300' : (item.isToday ? 'bg-blue-50 border-blue-400 shadow-sm' : 'bg-white border-gray-200')}">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span class="font-extrabold text-sm ${isDone ? 'text-emerald-800' : 'text-gray-800'}">${item.dayName}</span>
+                                ${item.isToday ? '<span class="text-[10px] font-extrabold bg-primary text-white px-2 py-0.5 rounded-full">HARI INI</span>' : ''}
+                            </div>
+                            <p class="text-xs text-gray-500 font-semibold mt-0.5">${formatDate(item.dateStr)}</p>
+                        </div>
+                        <button onclick="toggleFastingDate('${item.dateStr}', '${item.dayName}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer admin-only ${isDone ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-gray-100 text-gray-700 hover:bg-emerald-100 hover:text-emerald-800'}">
+                            ${isDone ? '<i class="fas fa-check-circle mr-1"></i>Selesai Puasa' : '<i class="far fa-circle mr-1"></i>Tandai Puasa'}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <p class="text-xs font-bold text-gray-500 uppercase">Status Pengingat Senin-Kamis</p>
+                        <div class="flex items-center justify-between mt-2">
+                            <span class="text-lg font-extrabold ${isFastingEnabled ? 'text-emerald-600' : 'text-gray-400'}">${isFastingEnabled ? 'AKTIF 🌙' : 'NONAKTIF'}</span>
+                            <button onclick="toggleFastingReminderSetting()" class="px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer admin-only ${isFastingEnabled ? 'bg-red-50 text-red-600 border-red-200' : 'bg-emerald-600 text-white border-emerald-600'}">
+                                ${isFastingEnabled ? 'Matikan' : 'Aktifkan'}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <p class="text-xs font-bold text-gray-500 uppercase">Puasa Bulan ${monthName}</p>
+                        <p class="text-3xl font-extrabold text-emerald-600 font-mono mt-1">${doneThisMonth} <span class="text-sm text-gray-400">/ ${monThuDates.length} hari</span></p>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                        <p class="text-xs font-bold text-gray-500 uppercase">Total Puasa Tercatat</p>
+                        <p class="text-3xl font-extrabold text-indigo-600 font-mono mt-1">${totalDoneAll} <span class="text-sm text-gray-400">hari</span></p>
+                    </div>
+                </div>
+
+                <div class="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm mb-5">
+                    <h3 class="font-extrabold text-gray-800 text-base mb-1">Jadwal Puasa Senin-Kamis • ${monthName}</h3>
+                    <p class="text-xs text-gray-500 mb-4">Klik tombol pada tanggal untuk mencatat puasa sunnah yang sudah dijalankan.</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        ${cardsHtml}
+                    </div>
+                </div>
+            `;
+        }
+
+        // AKSI-AKSI INTERAKTIF MODUL KESEHATAN
+        function openHealthProfileModal() {
+            const p = getHealthProfile();
+            document.getElementById('modal-title').innerText = 'Pengaturan Profil & Target Kesehatan';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="health-profile-form" class="space-y-4">
+                    <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Berat Badan (kg) *</label>
+                            <input type="number" step="0.1" id="hp-weight" value="${p.weight || 68}" required class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Tinggi Badan (cm) *</label>
+                            <input type="number" id="hp-height" value="${p.height || 170}" required class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+                        </div>
+                        <div class="col-span-2 md:col-span-1">
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Usia (Tahun) *</label>
+                            <input type="number" id="hp-age" value="${p.age || 23}" required class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Jenis Kelamin</label>
+                            <select id="hp-gender" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold bg-white outline-none">
+                                <option value="Pria" ${(p.gender||'Pria') === 'Pria' ? 'selected' : ''}>Pria</option>
+                                <option value="Wanita" ${p.gender === 'Wanita' ? 'selected' : ''}>Wanita</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Tingkat Aktivitas Harian</label>
+                            <select id="hp-activity" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold bg-white outline-none">
+                                <option value="sedentary" ${p.activity_level === 'sedentary' ? 'selected' : ''}>Banyak Duduk / Kerja Depan Laptop</option>
+                                <option value="light" ${p.activity_level === 'light' ? 'selected' : ''}>Aktivitas Ringan (1-2x olahraga/mgg)</option>
+                                <option value="moderate" ${(p.activity_level||'moderate') === 'moderate' ? 'selected' : ''}>Aktivitas Sedang (3-5x olahraga/mgg)</option>
+                                <option value="active" ${p.activity_level === 'active' ? 'selected' : ''}>Sangat Aktif (6-7x/mgg)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Program / Tujuan Kesehatan</label>
+                            <select id="hp-goal" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold bg-white outline-none">
+                                <option value="diet" ${(p.goal_mode||'diet') === 'diet' ? 'selected' : ''}>Diet / Turun Berat Badan (Defisit Kalori)</option>
+                                <option value="maintain" ${p.goal_mode === 'maintain' ? 'selected' : ''}>Sehat & Stabil (Jaga Berat Ideal)</option>
+                                <option value="bulk" ${p.goal_mode === 'bulk' ? 'selected' : ''}>Naik Massa Otot (Surplus Sehat)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Target Olahraga / Minggu</label>
+                            <select id="hp-workout-target" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold bg-white outline-none">
+                                ${[2,3,4,5,6].map(n => `<option value="${n}" ${Number(p.weekly_workout_target||4) === n ? 'selected' : ''}>${n}x Seminggu</option>`).join('')}
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Jadwal Wajib Jogging Weekend</label>
+                            <select id="hp-jogging" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold bg-white outline-none">
+                                <option value="Sabtu & Minggu" ${(p.jogging_day||'Sabtu & Minggu') === 'Sabtu & Minggu' ? 'selected' : ''}>Sabtu &amp; Minggu</option>
+                                <option value="Sabtu" ${p.jogging_day === 'Sabtu' ? 'selected' : ''}>Sabtu Saja</option>
+                                <option value="Minggu" ${p.jogging_day === 'Minggu' ? 'selected' : ''}>Minggu Saja</option>
+                            </select>
+                        </div>
+                        <div class="flex items-center gap-2 pt-5">
+                            <input type="checkbox" id="hp-fasting" ${String(p.fasting_mon_thu) === 'true' ? 'checked' : ''} class="w-5 h-5 accent-emerald-600 cursor-pointer">
+                            <label for="hp-fasting" class="text-xs font-extrabold text-gray-800 cursor-pointer">Aktifkan Puasa Senin-Kamis 🌙</label>
+                        </div>
+                    </div>
+                </form>
+            `;
+
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('health-profile-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+
+                const hasExisting = (appData.health_profile || []).length > 0;
+                const payload = {
+                    id: hasExisting ? appData.health_profile[0].id : 'hp_main',
+                    weight: Number(document.getElementById('hp-weight').value),
+                    height: Number(document.getElementById('hp-height').value),
+                    age: Number(document.getElementById('hp-age').value),
+                    gender: document.getElementById('hp-gender').value,
+                    activity_level: document.getElementById('hp-activity').value,
+                    goal_mode: document.getElementById('hp-goal').value,
+                    weekly_workout_target: Number(document.getElementById('hp-workout-target').value),
+                    jogging_day: document.getElementById('hp-jogging').value,
+                    fasting_mon_thu: document.getElementById('hp-fasting').checked ? 'true' : 'false',
+                    updated_at: new Date().toISOString()
+                };
+                saveToServer('health_profile', hasExisting ? 'edit' : 'add', payload);
+            };
+            openModal();
+        }
+
+        function quickAddMealPreset(idx) {
+            const pr = (window._healthMealPresets || [])[idx];
+            if (!pr) return;
+            const todayStr = new Date().toISOString().split('T')[0];
+            saveHealthSilent('health_logs', 'add', {
+                id: generateId(), date: todayStr, log_type: 'meal',
+                title: pr.name, calories: pr.cal, protein: pr.p, carbs: pr.c, fat: pr.f,
+                status: 'Selesai', notes: 'Menu Sehat Cepat'
+            });
+            renderHealthHub();
+        }
+
+        function openAddMealModal() {
+            const todayStr = new Date().toISOString().split('T')[0];
+            document.getElementById('modal-title').innerText = 'Catat Asupan Makanan';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="health-meal-form" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nama Makanan / Minuman *</label>
+                        <input type="text" id="hm-title" required placeholder="Contoh: Nasi Putih + Ayam Bakar + Tahu" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none">
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Kalori (kkal) *</label>
+                            <input type="number" id="hm-cal" required placeholder="450" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Protein (g)</label>
+                            <input type="number" id="hm-prot" value="0" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Karbo (g)</label>
+                            <input type="number" id="hm-carb" value="0" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Lemak (g)</label>
+                            <input type="number" id="hm-fat" value="0" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Waktu Makan / Catatan</label>
+                        <input type="text" id="hm-notes" placeholder="Contoh: Sarapan / Sahur / Berbuka" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none">
+                    </div>
+                </form>
+            `;
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('health-meal-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+                saveHealthSilent('health_logs', 'add', {
+                    id: generateId(), date: todayStr, log_type: 'meal',
+                    title: document.getElementById('hm-title').value.trim(),
+                    calories: Number(document.getElementById('hm-cal').value) || 0,
+                    protein: Number(document.getElementById('hm-prot').value) || 0,
+                    carbs: Number(document.getElementById('hm-carb').value) || 0,
+                    fat: Number(document.getElementById('hm-fat').value) || 0,
+                    status: 'Selesai',
+                    notes: document.getElementById('hm-notes').value.trim()
+                });
+                closeModal();
+                renderHealthHub();
+            };
+            openModal();
+        }
+
+        function quickLogWeekendJogging() {
+            const todayStr = new Date().toISOString().split('T')[0];
+            saveHealthSilent('health_logs', 'add', {
+                id: generateId(), date: todayStr, log_type: 'workout',
+                title: 'Jogging Weekend', duration_min: 35, calories: 320,
+                status: 'Selesai', notes: 'Jogging rutin akhir pekan'
+            });
+            showAlert('Mantap Bro! 🏃‍♂️', 'Jogging Weekend berhasil dicatat. Investasi kesehatan hari tua makin kuat!', 'success');
+            renderHealthHub();
+        }
+
+        function openAddWorkoutModal() {
+            const todayStr = new Date().toISOString().split('T')[0];
+            document.getElementById('modal-title').innerText = 'Catat Aktivitas Olahraga';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="health-workout-form" class="space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Tanggal *</label>
+                            <input type="date" id="hw-date" value="${todayStr}" required class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Jenis Olahraga *</label>
+                            <input type="text" id="hw-title" required placeholder="Contoh: Jogging 5KM / Push-up / Sepeda" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-semibold outline-none">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Durasi (Menit)</label>
+                            <input type="number" id="hw-dur" value="30" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Estimasi Kalori (kkal)</label>
+                            <input type="number" id="hw-cal" value="250" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Catatan</label>
+                        <input type="text" id="hw-notes" placeholder="Contoh: Pace santai di taman / 3 set" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none">
+                    </div>
+                </form>
+            `;
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('health-workout-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+                saveHealthSilent('health_logs', 'add', {
+                    id: generateId(),
+                    date: document.getElementById('hw-date').value,
+                    log_type: 'workout',
+                    title: document.getElementById('hw-title').value.trim(),
+                    duration_min: Number(document.getElementById('hw-dur').value) || 30,
+                    calories: Number(document.getElementById('hw-cal').value) || 0,
+                    status: 'Selesai',
+                    notes: document.getElementById('hw-notes').value.trim()
+                });
+                closeModal();
+                renderHealthHub();
+            };
+            openModal();
+        }
+
+        function toggleFastingDate(dateStr, dayName) {
+            const logs = appData.health_logs || [];
+            const existing = logs.find(l => l.log_type === 'fasting' && safeDate(l.date) === dateStr);
+            if (existing) {
+                saveHealthSilent('health_logs', 'delete', { id: existing.id });
+            } else {
+                saveHealthSilent('health_logs', 'add', {
+                    id: generateId(), date: dateStr, log_type: 'fasting',
+                    title: `Puasa Sunnah ${dayName}`, status: 'Selesai', notes: 'Puasa Senin-Kamis'
+                });
+            }
+            renderHealthHub();
+        }
+
+        function toggleFastingReminderSetting() {
+            const p = getHealthProfile();
+            const hasExisting = (appData.health_profile || []).length > 0;
+            const updated = { ...p, fasting_mon_thu: String(p.fasting_mon_thu) === 'true' ? 'false' : 'true', updated_at: new Date().toISOString() };
+            saveHealthSilent('health_profile', hasExisting ? 'edit' : 'add', updated);
+            renderHealthHub();
+        }
+
+        function deleteHealthLog(logId) {
+            showConfirm('Hapus Catatan', 'Hapus data kesehatan ini?', () => {
+                saveHealthSilent('health_logs', 'delete', { id: logId });
+                renderHealthHub();
+            });
         }
 
         // FUNGSI RENDER PENCATATAN KEUANGAN
