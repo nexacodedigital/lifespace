@@ -193,7 +193,7 @@
         [contenteditable]:empty:before { content: attr(placeholder); color: #9ca3af; pointer-events: none; display: block; }
         #note-content ul { list-style-type: disc; padding-left: 1.5rem; }
 
-        /* Study Hub v3.1: Rich Text Spreadsheet & Docs Editor */
+                /* Study Hub v3.1: Rich Text Spreadsheet & Docs Editor */
         .sheet-cell ul, .docs-editor ul { list-style-type: disc !important; padding-left: 1.25rem !important; margin: 0.25rem 0; }
         .sheet-cell ol, .docs-editor ol { list-style-type: decimal !important; padding-left: 1.25rem !important; margin: 0.25rem 0; }
         .docs-editor h1 { font-size: 1.75rem; font-weight: 800; color: #0f172a; margin: 0.75rem 0 0.4rem; line-height: 1.3; }
@@ -201,6 +201,13 @@
         .docs-editor h3 { font-size: 1.1rem; font-weight: 700; color: #334155; margin: 0.5rem 0 0.25rem; }
         .docs-editor p { margin-bottom: 0.5rem; }
         .docs-editor blockquote { border-left: 4px solid #3b82f6; padding-left: 1rem; color: #475569; font-style: italic; margin: 0.5rem 0; }
+        .docs-editor hr { border: 0; border-top: 2px solid #cbd5e1; margin: 14px 0; }
+        .docs-editor font[size="2"] { font-size: 0.8rem; }
+        .docs-editor font[size="3"] { font-size: 0.95rem; }
+        .docs-editor font[size="4"] { font-size: 1.15rem; }
+        .docs-editor font[size="5"] { font-size: 1.45rem; }
+        .docs-editor font[size="6"] { font-size: 1.85rem; }
+        .hvs-page-editor { word-break: break-word; }
         .sheet-cell:focus { background-color: #eff6ff !important; outline: 2px solid #3b82f6; outline-offset: -2px; }
 
                 /* Study Hub v3.2: Fullscreen Docs & Kertas HVS */
@@ -4511,16 +4518,246 @@
             XLSX.utils.book_append_sheet(wb, ws, "Materi");
             XLSX.writeFile(wb, `Materi_${programName.replace(/\s+/g, '_')}.xlsx`);
         }
-
-                // =========================================================
-        // TAB 3: CATATAN SUMMARY BELAJAR (GALERI DOCS -> FULLSCREEN HVS + PDF)
+        // =========================================================
+        // TAB 3: CATATAN SUMMARY BELAJAR v3.3
+        // (NESTED FOLDERS ALA DRIVE + FIX TOOLBAR + AUTO-NEXT PAGE HVS)
         // =========================================================
         let currentHvsPaperSize = 'a4'; // 'a4' | 'f4' | 'letter'
+        let activeStudyFolderId = '';   // '' = Root (Beranda Docs)
+        let lastStudyDocProgramId = null;
+        let savedDocRange = null;
+        let activeDocEditorEl = null;
         const HVS_PAGE_MARKER = '<!-- HVS_PAGE_BREAK -->';
 
+        // --- SELEKSI & TOOLBAR FIX (AGAR DROPDOWN & COLOR PICKER TIDAK HILANG FOKUS) ---
+        function saveDocSelection(editorEl = null) {
+            if (editorEl) activeDocEditorEl = editorEl;
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount > 0) {
+                const range = sel.getRangeAt(0);
+                const container = range.commonAncestorContainer;
+                const parentEditor = container.nodeType === 1
+                    ? container.closest('.hvs-page-editor')
+                    : container.parentElement?.closest('.hvs-page-editor');
+                if (parentEditor) {
+                    activeDocEditorEl = parentEditor;
+                    savedDocRange = range.cloneRange();
+                }
+            }
+        }
+
+        function restoreDocSelection() {
+            const targetEd = (activeDocEditorEl && document.body.contains(activeDocEditorEl))
+                ? activeDocEditorEl
+                : document.querySelector('.hvs-page-editor');
+            if (!targetEd) return null;
+            targetEd.focus();
+            if (savedDocRange) {
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                try {
+                    sel.addRange(savedDocRange);
+                } catch (e) {
+                    // fallback jika DOM berubah
+                }
+            }
+            return targetEd;
+        }
+
         function execDocsCmd(cmd, value = null) {
-            document.execCommand(cmd, false, value);
+            const ed = restoreDocSelection();
+            if (!ed) return;
+
+            let execVal = value;
+            if (cmd === 'formatBlock' && execVal) {
+                execVal = '<' + String(execVal).replace(/[<>]/g, '') + '>';
+            }
+
+            if (cmd === 'hiliteColor') {
+                const ok = document.execCommand('hiliteColor', false, execVal);
+                if (!ok) document.execCommand('backColor', false, execVal);
+            } else {
+                document.execCommand(cmd, false, execVal);
+            }
+
+            saveDocSelection(ed);
+            checkHvsAutoPagination(ed);
             queueAutoSaveStudyDoc();
+        }
+
+        // --- HELPER FOLDER BERTINGKAT ALA GOOGLE DRIVE ---
+        function getProgramFolders(programId) {
+            return (appData.study_folders || []).filter(f => f.program_id === programId);
+        }
+
+        function getFolderBreadcrumb(programId, folderId) {
+            const folders = getProgramFolders(programId);
+            const path = [];
+            let currId = folderId || '';
+            let guard = 0;
+            while (currId && guard < 20) {
+                const f = folders.find(x => x.id === currId);
+                if (!f) break;
+                path.unshift(f);
+                currId = f.parent_id || '';
+                guard++;
+            }
+            return path;
+        }
+
+        function getDescendantFolderIds(programId, folderId) {
+            const folders = getProgramFolders(programId);
+            const result = [];
+            const stack = [folderId];
+            while (stack.length > 0) {
+                const curr = stack.pop();
+                const children = folders.filter(f => (f.parent_id || '') === curr);
+                children.forEach(c => {
+                    result.push(c.id);
+                    stack.push(c.id);
+                });
+            }
+            return result;
+        }
+
+        function buildFolderOptionsHtml(programId, selectedId = '', parentId = '', depth = 0) {
+            const folders = getProgramFolders(programId)
+                .filter(f => (f.parent_id || '') === (parentId || ''))
+                .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+            let html = '';
+            folders.forEach(f => {
+                const indent = depth > 0 ? '&nbsp;'.repeat(depth * 3) + '└ ' : '';
+                html += `<option value="${f.id}" ${selectedId === f.id ? 'selected' : ''}>${indent}📁 ${f.name}</option>`;
+                html += buildFolderOptionsHtml(programId, selectedId, f.id, depth + 1);
+            });
+            return html;
+        }
+
+        function openStudyFolder(folderId) {
+            activeStudyFolderId = folderId || '';
+            renderStudySchedule();
+        }
+
+        function openCreateStudyFolderModal(programId, editFolderId = null) {
+            const existing = editFolderId ? (appData.study_folders || []).find(f => f.id === editFolderId) : null;
+            const currentPath = getFolderBreadcrumb(programId, activeStudyFolderId);
+            const lokasiLabel = currentPath.length > 0 ? currentPath.map(x => x.name).join(' / ') : 'Beranda Docs (Root)';
+
+            document.getElementById('modal-title').innerText = existing ? 'Ubah Nama Folder' : 'Buat Folder Baru';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="study-folder-form" class="space-y-4">
+                    ${!existing ? `
+                        <div class="text-xs bg-blue-50 text-blue-800 px-3 py-2 rounded-xl border border-blue-200 font-semibold">
+                            <i class="fas fa-folder-open mr-1.5 text-primary"></i>Lokasi: <strong>${lokasiLabel}</strong>
+                        </div>
+                    ` : ''}
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nama Folder *</label>
+                        <input type="text" id="sf-name" value="${existing ? (existing.name || '').replace(/"/g, '&quot;') : ''}" required placeholder="Contoh: Materi TWK / Bab 1 / Latihan Soal" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary">
+                    </div>
+                </form>
+            `;
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                const form = document.getElementById('study-folder-form');
+                if (!form.checkValidity()) { form.reportValidity(); return; }
+                const nameVal = document.getElementById('sf-name').value.trim();
+                if (!nameVal) return;
+
+                if (existing) {
+                    existing.name = nameVal;
+                    saveStudySilent('study_folders', 'edit', existing, 'docs-save-status');
+                } else {
+                    const newFolder = {
+                        id: generateId(),
+                        program_id: programId,
+                        parent_id: activeStudyFolderId || '',
+                        name: nameVal
+                    };
+                    saveStudySilent('study_folders', 'add', newFolder, 'docs-save-status');
+                }
+                closeModal();
+                renderStudySchedule();
+            };
+            openModal();
+            setTimeout(() => {
+                const inp = document.getElementById('sf-name');
+                if (inp) { inp.focus(); inp.select(); }
+            }, 60);
+        }
+
+        function deleteStudyFolder(folderId) {
+            const folder = (appData.study_folders || []).find(f => f.id === folderId);
+            if (!folder) return;
+            const progId = folder.program_id;
+            const targetParent = folder.parent_id || '';
+            const toDeleteIds = [folderId, ...getDescendantFolderIds(progId, folderId)];
+
+            showConfirm(
+                'Hapus Folder',
+                `Hapus folder "${folder.name}" beserta subfolder di dalamnya? File Docs di dalamnya tidak akan hilang, melainkan otomatis dipindahkan ke folder induk.`,
+                () => {
+                    // Pindahkan semua dokumen di folder ini & subfoldernya ke parent folder
+                    (appData.study_notes || []).forEach(doc => {
+                        if (toDeleteIds.includes(doc.folder_id || '')) {
+                            doc.folder_id = targetParent;
+                            saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
+                        }
+                    });
+                    // Hapus folder & semua subfoldernya
+                    toDeleteIds.forEach(fid => {
+                        saveStudySilent('study_folders', 'delete', { id: fid }, 'docs-save-status');
+                    });
+                    if (toDeleteIds.includes(activeStudyFolderId)) {
+                        activeStudyFolderId = targetParent;
+                    }
+                    renderStudySchedule();
+                }
+            );
+        }
+
+        function openMoveStudyDocModal(docId) {
+            const doc = (appData.study_notes || []).find(n => n.id === docId);
+            if (!doc) return;
+            const optionsHtml = buildFolderOptionsHtml(doc.program_id, doc.folder_id || '');
+
+            document.getElementById('modal-title').innerText = 'Pindahkan Dokumen ke Folder';
+            document.getElementById('modal-body').innerHTML = `
+                <form id="move-doc-form" class="space-y-4">
+                    <div class="p-3 bg-gray-50 rounded-xl border border-gray-200">
+                        <div class="text-[11px] font-bold text-gray-400 uppercase">Dokumen Dipilih</div>
+                        <div class="text-sm font-extrabold text-gray-800 mt-0.5"><i class="fas fa-file-alt text-blue-600 mr-1.5"></i>${doc.title || 'Dokumen Tanpa Judul'}</div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Pilih Folder Tujuan</label>
+                        <select id="move-doc-target" class="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary cursor-pointer">
+                            <option value="" ${!(doc.folder_id) ? 'selected' : ''}>🏠 Beranda Docs (Folder Utama)</option>
+                            ${optionsHtml}
+                        </select>
+                    </div>
+                </form>
+            `;
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = () => {
+                doc.folder_id = document.getElementById('move-doc-target').value || '';
+                saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
+                closeModal();
+                renderStudySchedule();
+                showAlert('Berhasil Dipindahkan', 'Dokumen berhasil dipindahkan ke folder tujuan.', 'success');
+            };
+            openModal();
+        }
+
+        // --- PENGATURAN KERTAS HVS & AUTO-PAGINATION ---
+        function getHvsEditorMaxHeight(pageIdx) {
+            const isMobile = window.innerWidth <= 640;
+            if (isMobile) return pageIdx === 0 ? 520 : 600;
+            const map = {
+                a4: pageIdx === 0 ? 780 : 880,
+                f4: pageIdx === 0 ? 900 : 1000,
+                letter: pageIdx === 0 ? 710 : 810
+            };
+            return map[currentHvsPaperSize] || 800;
         }
 
         function changeHvsPaperSize(size) {
@@ -4547,12 +4784,229 @@
             return editors.map(ed => ed.innerHTML).join(HVS_PAGE_MARKER);
         }
 
+        function updateHvsPageNumbersInDom() {
+            const sheets = Array.from(document.querySelectorAll('.hvs-sheet'));
+            const total = sheets.length;
+            sheets.forEach((sheet, idx) => {
+                sheet.dataset.pageIdx = idx;
+                const headerNum = sheet.querySelector('.hvs-header-pagenum');
+                const footerNum = sheet.querySelector('.hvs-footer-pagenum');
+                if (headerNum) headerNum.innerText = `Halaman ${idx + 1} dari ${total}`;
+                if (footerNum) footerNum.innerText = `Halaman ${idx + 1}`;
+            });
+        }
+
+        function appendNewHvsPageDom(progName) {
+            const scroller = document.getElementById('hvs-canvas-scroller');
+            const addBtnWrap = document.getElementById('hvs-add-page-wrap');
+            if (!scroller || !addBtnWrap) return null;
+
+            const existingCount = document.querySelectorAll('.hvs-sheet').length;
+            const newIdx = existingCount;
+            const paperLabelMap = { a4: 'HVS A4 (210 × 297 mm)', f4: 'HVS F4 / Folio (215 × 330 mm)', letter: 'Letter (216 × 279 mm)' };
+            const paperLabel = paperLabelMap[currentHvsPaperSize] || 'HVS A4 (210 × 297 mm)';
+
+            const sheetDiv = document.createElement('div');
+            sheetDiv.className = `hvs-sheet paper-${currentHvsPaperSize} rounded-sm px-6 py-8 sm:px-16 sm:py-14 flex flex-col justify-between`;
+            sheetDiv.dataset.pageIdx = newIdx;
+            sheetDiv.innerHTML = `
+                <div>
+                    <div class="flex items-center justify-between text-[10px] font-bold text-gray-400 uppercase tracking-wider pb-3 mb-5 border-b border-gray-100 select-none">
+                        <span>${progName} • <span class="hvs-paper-badge">${paperLabel}</span></span>
+                        <div class="flex items-center gap-2">
+                            <span class="hvs-header-pagenum">Halaman ${newIdx + 1}</span>
+                            <button onclick="deleteHvsPage(${newIdx})" class="text-red-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50 transition cursor-pointer" title="Hapus Halaman Ini"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </div>
+                    <div contenteditable="true"
+                         oninput="handleHvsEditorInput(this)"
+                         onkeydown="handleHvsEditorKeydown(event, this)"
+                         onkeyup="saveDocSelection(this)"
+                         onmouseup="saveDocSelection(this)"
+                         onfocus="saveDocSelection(this)"
+                         placeholder="Lanjutkan catatan di halaman ${newIdx + 1}..."
+                         class="hvs-page-editor docs-editor min-h-[780px] text-sm sm:text-[15px] text-gray-800 leading-relaxed outline-none"></div>
+                </div>
+                <div class="pt-4 mt-8 border-t border-gray-100 flex justify-between items-center text-[10px] text-gray-400 font-semibold select-none">
+                    <span>LifeSpace Study Docs • ${progName}</span>
+                    <span class="hvs-footer-pagenum">Halaman ${newIdx + 1}</span>
+                </div>
+            `;
+
+            scroller.insertBefore(sheetDiv, addBtnWrap);
+            updateHvsPageNumbersInDom();
+            return sheetDiv.querySelector('.hvs-page-editor');
+        }
+
+        function setCaretToEnd(el) {
+            el.focus();
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            range.collapse(false);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            saveDocSelection(el);
+        }
+
+        function handleHvsEditorInput(editorEl) {
+            saveDocSelection(editorEl);
+            checkHvsAutoPagination(editorEl);
+            queueAutoSaveStudyDoc();
+        }
+
+        function handleHvsEditorKeydown(e, editorEl) {
+            if (e.key === 'Backspace') {
+                const editors = Array.from(document.querySelectorAll('.hvs-page-editor'));
+                const idx = editors.indexOf(editorEl);
+                const isEmpty = editorEl.innerText.replace(/\u200B/g, '').trim() === '' && editorEl.querySelectorAll('img, hr').length === 0;
+                if (idx > 0 && isEmpty) {
+                    e.preventDefault();
+                    const prevEditor = editors[idx - 1];
+                    const sheet = editorEl.closest('.hvs-sheet');
+                    if (sheet) sheet.remove();
+                    updateHvsPageNumbersInDom();
+                    setCaretToEnd(prevEditor);
+                    queueAutoSaveStudyDoc();
+                }
+            }
+        }
+
+        // OTOMATIS PINDAH KE HALAMAN BERIKUTNYA SAAT UDAH DI UJUNG KERTAS HVS
+        function checkHvsAutoPagination(editorEl) {
+            if (!editorEl) return;
+            const editors = Array.from(document.querySelectorAll('.hvs-page-editor'));
+            const pageIdx = editors.indexOf(editorEl);
+            if (pageIdx === -1) return;
+
+            const maxH = getHvsEditorMaxHeight(pageIdx);
+            if (editorEl.scrollHeight <= maxH) return;
+
+            const prog = (appData.study_programs || []).find(p => p.id === activeStudyProgramId) || { name: 'Study Docs' };
+            let nextEditor = editors[pageIdx + 1];
+            if (!nextEditor) {
+                nextEditor = appendNewHvsPageDom(prog.name);
+            }
+            if (!nextEditor) return;
+
+            // Pindahkan elemen terakhir yang melewati batas kertas ke awal halaman berikutnya
+            let movedNode = null;
+            let guard = 0;
+            while (editorEl.scrollHeight > maxH && editorEl.childNodes.length > 1 && guard < 15) {
+                const lastNode = editorEl.lastChild;
+                if (!lastNode) break;
+                nextEditor.insertBefore(lastNode, nextEditor.firstChild);
+                movedNode = lastNode;
+                guard++;
+            }
+
+            // Jika kursor ada di akhir halaman yang luber, otomatis pindahkan fokus ke halaman berikutnya
+            if (movedNode) {
+                nextEditor.focus();
+                const range = document.createRange();
+                if (movedNode.nodeType === 3) {
+                    range.setStart(movedNode, movedNode.length);
+                    range.collapse(true);
+                } else {
+                    range.selectNodeContents(movedNode);
+                    range.collapse(false);
+                }
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                saveDocSelection(nextEditor);
+            } else {
+                setCaretToEnd(nextEditor);
+            }
+
+            nextEditor.closest('.hvs-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        // --- RENDER GALERI FOLDER & DOCS + FULLSCREEN EDITOR ---
         function buildStudyWorkspaceNotesDocsHtml(prog) {
-            const notes = (appData.study_notes || [])
-                .filter(n => n.program_id === prog.id)
+            if (lastStudyDocProgramId !== prog.id) {
+                activeStudyFolderId = '';
+                lastStudyDocProgramId = prog.id;
+            }
+
+            const allProgFolders = getProgramFolders(prog.id);
+            const allProgNotes = (appData.study_notes || []).filter(n => n.program_id === prog.id);
+
+            // Reset jika folder aktif sudah dihapus
+            if (activeStudyFolderId && !allProgFolders.some(f => f.id === activeStudyFolderId)) {
+                activeStudyFolderId = '';
+            }
+
+            const currentFolders = allProgFolders
+                .filter(f => (f.parent_id || '') === (activeStudyFolderId || ''))
+                .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+
+            const currentNotes = allProgNotes
+                .filter(n => (n.folder_id || '') === (activeStudyFolderId || ''))
                 .sort((a, b) => new Date(safeDate(b.date)) - new Date(safeDate(a.date)));
 
-            // 1. GALERI DOKUMEN (TAMPILAN AWAL BERSIH HANYA DAFTAR DOCS)
+            const breadcrumb = getFolderBreadcrumb(prog.id, activeStudyFolderId);
+            const parentFolderId = breadcrumb.length > 1 ? breadcrumb[breadcrumb.length - 2].id : '';
+
+            // 1. BREADCRUMB NAVIGASI ALA GOOGLE DRIVE
+            let breadcrumbHtml = `
+                <button onclick="openStudyFolder('')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${!activeStudyFolderId ? 'bg-blue-50 text-primary' : 'text-gray-600 hover:bg-gray-100'}">
+                    <i class="fas fa-home"></i> Beranda Docs
+                </button>
+            `;
+            breadcrumb.forEach((f, i) => {
+                const isLast = i === breadcrumb.length - 1;
+                breadcrumbHtml += `
+                    <i class="fas fa-chevron-right text-[10px] text-gray-400"></i>
+                    <button onclick="openStudyFolder('${f.id}')" class="px-2.5 py-1 rounded-lg text-xs font-extrabold transition cursor-pointer ${isLast ? 'bg-blue-50 text-primary' : 'text-gray-600 hover:bg-gray-100'}">
+                        ${f.name}
+                    </button>
+                `;
+            });
+
+            // 2. KARTU FOLDER
+            let foldersSectionHtml = '';
+            if (currentFolders.length > 0) {
+                let fCards = '';
+                currentFolders.forEach(f => {
+                    const subCount = allProgFolders.filter(sf => (sf.parent_id || '') === f.id).length;
+                    const docCount = allProgNotes.filter(dn => (dn.folder_id || '') === f.id).length;
+                    fCards += `
+                        <div onclick="openStudyFolder('${f.id}')" class="bg-white rounded-2xl border border-gray-200 hover:border-amber-400 hover:shadow-md p-4 transition-all cursor-pointer flex items-center justify-between gap-3 group">
+                            <div class="flex items-center gap-3 min-w-0 flex-1">
+                                <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-500 border border-amber-200/70 flex items-center justify-center text-xl flex-shrink-0 group-hover:scale-105 transition-transform">
+                                    <i class="fas fa-folder"></i>
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <h5 class="font-extrabold text-sm text-gray-800 group-hover:text-primary truncate" title="${f.name}">${f.name}</h5>
+                                    <p class="text-[11px] text-gray-400 font-semibold mt-0.5">${subCount} Folder • ${docCount} Docs</p>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1 flex-shrink-0 admin-only" onclick="event.stopPropagation()">
+                                <button onclick="openCreateStudyFolderModal('${prog.id}', '${f.id}')" class="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center transition cursor-pointer" title="Ubah Nama Folder">
+                                    <i class="fas fa-pen text-[10px]"></i>
+                                </button>
+                                <button onclick="deleteStudyFolder('${f.id}')" class="w-7 h-7 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 flex items-center justify-center transition cursor-pointer" title="Hapus Folder">
+                                    <i class="fas fa-trash text-[10px]"></i>
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                });
+
+                foldersSectionHtml = `
+                    <div class="mb-6">
+                        <h5 class="text-xs font-extrabold text-gray-500 uppercase tracking-wider mb-3">
+                            <i class="fas fa-folder-open text-amber-500 mr-1.5"></i>Folder (${currentFolders.length})
+                        </h5>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                            ${fCards}
+                        </div>
+                    </div>
+                `;
+            }
+
+            // 3. KARTU DOKUMEN
             let cardsHtml = `
                 <div onclick="createNewStudyDoc('${prog.id}')" class="bg-blue-50/70 hover:bg-blue-50 border-2 border-dashed border-blue-300 hover:border-primary rounded-2xl p-5 flex flex-col items-center justify-center text-center min-h-[250px] cursor-pointer transition group admin-only">
                     <div class="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center text-2xl shadow-md group-hover:scale-110 transition-transform mb-3">
@@ -4563,12 +5017,11 @@
                 </div>
             `;
 
-            notes.forEach(n => {
+            currentNotes.forEach(n => {
                 const pagesCount = getDocPagesArray(n.summary).length;
                 const previewText = stripHtmlToPlain(n.summary || '').trim().slice(0, 150) || 'Dokumen masih kosong. Klik untuk mulai menulis...';
                 cardsHtml += `
                     <div onclick="openStudyDocFullscreen('${n.id}')" class="bg-white rounded-2xl border border-gray-200 hover:border-primary hover:shadow-lg transition-all cursor-pointer overflow-hidden flex flex-col justify-between min-h-[250px] group">
-                        <!-- PREVIEW MINI KERTAS HVS -->
                         <div class="bg-slate-100/80 p-3.5 flex-1 border-b border-gray-100 relative overflow-hidden">
                             <div class="bg-white rounded-lg border border-gray-200 shadow-2xs p-3 h-36 overflow-hidden relative">
                                 <div class="text-[11px] font-extrabold text-gray-800 truncate mb-1.5">${n.title || 'Dokumen Tanpa Judul'}</div>
@@ -4580,37 +5033,66 @@
                             </span>
                         </div>
 
-                        <!-- FOOTER KARTU DOCS -->
                         <div class="p-3.5 bg-white flex items-center justify-between gap-2">
                             <div class="min-w-0 flex-1">
                                 <h5 class="font-extrabold text-xs text-gray-800 group-hover:text-primary truncate">${n.title || 'Dokumen Tanpa Judul'}</h5>
                                 <p class="text-[10px] text-gray-400 font-semibold mt-0.5"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
                             </div>
-                            <button onclick="event.stopPropagation(); deleteStudyDoc('${n.id}')" class="w-8 h-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition flex-shrink-0 cursor-pointer admin-only" title="Hapus Dokumen">
-                                <i class="fas fa-trash text-xs"></i>
-                            </button>
+                            <div class="flex items-center gap-1 flex-shrink-0 admin-only" onclick="event.stopPropagation()">
+                                <button onclick="openMoveStudyDocModal('${n.id}')" class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition cursor-pointer" title="Pindahkan ke Folder">
+                                    <i class="fas fa-folder-open text-xs"></i>
+                                </button>
+                                <button onclick="deleteStudyDoc('${n.id}')" class="w-8 h-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition cursor-pointer" title="Hapus Dokumen">
+                                    <i class="fas fa-trash text-xs"></i>
+                                </button>
+                            </div>
                         </div>
                     </div>
                 `;
             });
 
             let galleryHtml = `
-                <div class="flex justify-between items-center mb-5 flex-wrap gap-3">
+                <div class="flex justify-between items-center mb-4 flex-wrap gap-3">
                     <div>
-                        <h4 class="font-extrabold text-gray-800 text-base">Dokumen Summary Belajar (${notes.length})</h4>
-                        <p class="text-xs text-gray-500">Klik dokumen untuk membuka editor full layar berformat kertas HVS.</p>
+                        <h4 class="font-extrabold text-gray-800 text-base">Dokumen &amp; Folder Belajar (${allProgNotes.length} Docs)</h4>
+                        <p class="text-xs text-gray-500">Susun catatan summary dalam folder bertingkat layaknya Google Drive.</p>
                     </div>
-                    <button onclick="createNewStudyDoc('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer admin-only">
-                        <i class="fas fa-plus"></i> Buat Dokumen Baru
-                    </button>
+                    <div class="flex items-center gap-2 flex-wrap admin-only">
+                        <button onclick="openCreateStudyFolderModal('${prog.id}')" class="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fas fa-folder-plus"></i> Folder Baru
+                        </button>
+                        <button onclick="createNewStudyDoc('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fas fa-plus"></i> Buat Dokumen Baru
+                        </button>
+                    </div>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-                    ${cardsHtml}
+
+                <!-- BAR BREADCRUMB DRIVE -->
+                <div class="bg-white px-3.5 py-2.5 rounded-2xl border border-gray-200 shadow-2xs mb-5 flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        ${breadcrumbHtml}
+                    </div>
+                    ${activeStudyFolderId ? `
+                        <button onclick="openStudyFolder('${parentFolderId}')" class="text-xs font-bold text-gray-600 hover:text-primary bg-gray-100 hover:bg-blue-50 px-3 py-1 rounded-lg transition cursor-pointer">
+                            <i class="fas fa-level-up-alt mr-1"></i> Naik Folder
+                        </button>
+                    ` : ''}
+                </div>
+
+                ${foldersSectionHtml}
+
+                <div>
+                    <h5 class="text-xs font-extrabold text-gray-500 uppercase tracking-wider mb-3">
+                        <i class="fas fa-file-alt text-blue-500 mr-1.5"></i>File Dokumen (${currentNotes.length})
+                    </h5>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                        ${cardsHtml}
+                    </div>
                 </div>
             `;
 
-            // 2. FULLSCREEN HVS DOCS EDITOR (MUNCUL SAAT DOKUMEN DIBUKA / BARU DIBUAT)
-            const activeDoc = activeStudyDocId ? notes.find(n => n.id === activeStudyDocId) : null;
+            // 4. FULLSCREEN HVS DOCS EDITOR
+            const activeDoc = activeStudyDocId ? allProgNotes.find(n => n.id === activeStudyDocId) : null;
             if (!activeDoc) return galleryHtml;
 
             const todayStr = new Date().toISOString().split('T')[0];
@@ -4623,11 +5105,10 @@
                 pagesHtml += `
                     <div class="hvs-sheet paper-${currentHvsPaperSize} rounded-sm px-6 py-8 sm:px-16 sm:py-14 flex flex-col justify-between" data-page-idx="${idx}">
                         <div>
-                            <!-- HEADER INFO HALAMAN HVS -->
                             <div class="flex items-center justify-between text-[10px] font-bold text-gray-400 uppercase tracking-wider pb-3 mb-5 border-b border-gray-100 select-none">
                                 <span>${prog.name} • <span class="hvs-paper-badge">${paperLabel}</span></span>
                                 <div class="flex items-center gap-2">
-                                    <span>Halaman ${idx + 1} dari ${pages.length}</span>
+                                    <span class="hvs-header-pagenum">Halaman ${idx + 1} dari ${pages.length}</span>
                                     ${pages.length > 1 ? `<button onclick="deleteHvsPage(${idx})" class="text-red-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50 transition cursor-pointer" title="Hapus Halaman Ini"><i class="fas fa-trash"></i></button>` : ''}
                                 </div>
                             </div>
@@ -4639,14 +5120,19 @@
                                 </div>
                             ` : ''}
 
-                            <!-- AREA KETIK KERTAS HVS -->
-                            <div contenteditable="true" oninput="queueAutoSaveStudyDoc()" placeholder="${idx === 0 ? 'Mulai menulis catatan summary belajar di atas kertas HVS ini...' : 'Lanjutkan catatan di halaman ' + (idx + 1) + '...'}" class="hvs-page-editor docs-editor min-h-[780px] text-sm sm:text-[15px] text-gray-800 leading-relaxed outline-none">${pageContent || ''}</div>
+                            <div contenteditable="true"
+                                 oninput="handleHvsEditorInput(this)"
+                                 onkeydown="handleHvsEditorKeydown(event, this)"
+                                 onkeyup="saveDocSelection(this)"
+                                 onmouseup="saveDocSelection(this)"
+                                 onfocus="saveDocSelection(this)"
+                                 placeholder="${idx === 0 ? 'Mulai menulis catatan summary belajar di atas kertas HVS ini...' : 'Lanjutkan catatan di halaman ' + (idx + 1) + '...'}"
+                                 class="hvs-page-editor docs-editor min-h-[780px] text-sm sm:text-[15px] text-gray-800 leading-relaxed outline-none">${pageContent || ''}</div>
                         </div>
 
-                        <!-- FOOTER NOMOR HALAMAN HVS -->
                         <div class="pt-4 mt-8 border-t border-gray-100 flex justify-between items-center text-[10px] text-gray-400 font-semibold select-none">
                             <span>LifeSpace Study Docs • ${prog.name}</span>
-                            <span>Halaman ${idx + 1}</span>
+                            <span class="hvs-footer-pagenum">Halaman ${idx + 1}</span>
                         </div>
                     </div>
                 `;
@@ -4677,6 +5163,9 @@
                             <span id="docs-save-status" class="text-[11px] font-bold text-emerald-600 flex items-center mr-1">
                                 <i class="fas fa-check-circle text-emerald-500 mr-1"></i>Tersimpan
                             </span>
+                            <button onclick="openMoveStudyDocModal('${activeDoc.id}')" class="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-xl text-xs font-bold transition cursor-pointer admin-only" title="Pindahkan ke Folder">
+                                <i class="fas fa-folder-open mr-1"></i>Pindah Folder
+                            </button>
                             <button onclick="addHvsPage()" class="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition cursor-pointer">
                                 <i class="fas fa-file-medical mr-1"></i>+ Halaman
                             </button>
@@ -4689,7 +5178,7 @@
                         </div>
                     </div>
 
-                    <!-- TOOLBAR FORMATTING ALA GOOGLE DOCS -->
+                    <!-- TOOLBAR FORMATTING ALA GOOGLE DOCS (FIXED) -->
                     <div class="bg-slate-50 border-b border-gray-200 px-3 sm:px-5 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar flex-shrink-0">
                         <button onmousedown="event.preventDefault(); execDocsCmd('undo')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Undo"><i class="fas fa-undo"></i></button>
                         <button onmousedown="event.preventDefault(); execDocsCmd('redo')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-700 text-xs flex-shrink-0 cursor-pointer" title="Redo"><i class="fas fa-redo"></i></button>
@@ -4702,7 +5191,7 @@
                             <option value="letter" ${currentHvsPaperSize === 'letter' ? 'selected' : ''}>Kertas Letter</option>
                         </select>
 
-                        <select onchange="execDocsCmd('formatBlock', this.value); this.value='P';" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0">
+                        <select onmousedown="saveDocSelection()" onchange="execDocsCmd('formatBlock', this.value); this.value='P';" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0">
                             <option value="P">Teks Normal</option>
                             <option value="H1">Heading 1</option>
                             <option value="H2">Heading 2</option>
@@ -4710,7 +5199,7 @@
                             <option value="BLOCKQUOTE">Kutipan</option>
                         </select>
 
-                        <select onchange="execDocsCmd('fontSize', this.value)" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0" title="Ukuran Huruf">
+                        <select onmousedown="saveDocSelection()" onchange="execDocsCmd('fontSize', this.value)" class="text-xs font-bold bg-white border border-gray-300 rounded-lg px-2 py-1.5 text-gray-700 outline-none cursor-pointer flex-shrink-0" title="Ukuran Huruf">
                             <option value="3">Ukuran 12pt</option>
                             <option value="2">Kecil (10pt)</option>
                             <option value="4">Sedang (14pt)</option>
@@ -4725,11 +5214,12 @@
                         <button onmousedown="event.preventDefault(); execDocsCmd('underline')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-800 text-xs flex-shrink-0 cursor-pointer" title="Garis Bawah (Ctrl+U)"><i class="fas fa-underline"></i></button>
                         <button onmousedown="event.preventDefault(); execDocsCmd('strikeThrough')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-800 text-xs flex-shrink-0 cursor-pointer" title="Coret"><i class="fas fa-strikethrough"></i></button>
 
-                        <label class="w-8 h-8 rounded-lg hover:bg-gray-200 flex items-center justify-center cursor-pointer flex-shrink-0 relative" title="Warna Teks">
+                        <label onmousedown="saveDocSelection()" class="w-8 h-8 rounded-lg hover:bg-gray-200 flex items-center justify-center cursor-pointer flex-shrink-0 relative" title="Warna Teks">
                             <i class="fas fa-font text-xs text-blue-700"></i>
-                            <input type="color" onchange="execDocsCmd('foreColor', this.value)" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
+                            <input type="color" oninput="execDocsCmd('foreColor', this.value)" onchange="execDocsCmd('foreColor', this.value)" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer">
                         </label>
                         <button onmousedown="event.preventDefault(); execDocsCmd('hiliteColor', '#fef08a')" class="w-8 h-8 rounded-lg hover:bg-yellow-200 text-amber-600 text-xs flex-shrink-0 cursor-pointer" title="Stabilo Kuning"><i class="fas fa-highlighter"></i></button>
+                        <button onmousedown="event.preventDefault(); execDocsCmd('hiliteColor', 'transparent')" class="w-8 h-8 rounded-lg hover:bg-gray-200 text-gray-500 text-xs flex-shrink-0 cursor-pointer" title="Hapus Stabilo"><i class="fas fa-eraser"></i></button>
 
                         <div class="w-px h-5 bg-gray-300 mx-1 flex-shrink-0"></div>
 
@@ -4749,7 +5239,7 @@
                     <div id="hvs-canvas-scroller" class="flex-1 overflow-y-auto hvs-canvas p-4 sm:p-8 custom-scrollbar">
                         ${pagesHtml}
 
-                        <div class="max-w-[794px] mx-auto text-center pb-12">
+                        <div id="hvs-add-page-wrap" class="max-w-[794px] mx-auto text-center pb-12">
                             <button onclick="addHvsPage()" class="px-6 py-3 bg-white hover:bg-blue-50 text-primary border-2 border-dashed border-blue-300 hover:border-primary rounded-2xl text-xs font-extrabold shadow-sm transition cursor-pointer inline-flex items-center gap-2">
                                 <i class="fas fa-plus-circle text-base"></i> Tambah Halaman Kertas HVS Baru
                             </button>
@@ -4771,6 +5261,8 @@
 
         function openStudyDocFullscreen(docId) {
             activeStudyDocId = docId;
+            savedDocRange = null;
+            activeDocEditorEl = null;
             renderStudySchedule();
         }
 
@@ -4779,6 +5271,8 @@
                 saveCurrentStudyDoc(false);
             }
             activeStudyDocId = null;
+            savedDocRange = null;
+            activeDocEditorEl = null;
             renderStudySchedule();
         }
 
@@ -4787,6 +5281,7 @@
             const newDoc = {
                 id: generateId(),
                 program_id: programId,
+                folder_id: activeStudyFolderId || '',
                 date: todayStr,
                 title: `Summary Belajar • ${formatDate(todayStr)}`,
                 summary: ''
@@ -4802,22 +5297,14 @@
 
         function addHvsPage() {
             if (!activeStudyDocId) return;
-            const doc = (appData.study_notes || []).find(n => n.id === activeStudyDocId);
-            if (!doc) return;
-
-            const currentCombined = collectDocPagesHtmlFromDom();
-            doc.summary = currentCombined + HVS_PAGE_MARKER + '';
-            saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
-            renderStudySchedule();
-
-            setTimeout(() => {
-                const editors = document.querySelectorAll('.hvs-page-editor');
-                if (editors.length > 0) {
-                    const lastEd = editors[editors.length - 1];
-                    lastEd.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    lastEd.focus();
-                }
-            }, 80);
+            const prog = (appData.study_programs || []).find(p => p.id === activeStudyProgramId) || { name: 'Study Docs' };
+            const newEd = appendNewHvsPageDom(prog.name);
+            if (newEd) {
+                newEd.closest('.hvs-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                newEd.focus();
+                saveDocSelection(newEd);
+                saveCurrentStudyDoc(false);
+            }
         }
 
         function deleteHvsPage(pageIdx) {
@@ -4921,6 +5408,7 @@
                 jsPDF: { unit: 'in', format: formatMap[currentHvsPaperSize] || 'a4', orientation: 'portrait' }
             }).from(wrapper).save();
         }
+
         // =========================================================
         // MODUL KESEHATAN CERDAS (SMART HEALTH HUB v3.1)
         // Fitur: BMI/TDEE/Nutrisi, Diet & Log Kalori, Olahraga +
