@@ -4518,16 +4518,273 @@
             XLSX.utils.book_append_sheet(wb, ws, "Materi");
             XLSX.writeFile(wb, `Materi_${programName.replace(/\s+/g, '_')}.xlsx`);
         }
-        // =========================================================
-        // TAB 3: CATATAN SUMMARY BELAJAR v3.3
-        // (NESTED FOLDERS ALA DRIVE + FIX TOOLBAR + AUTO-NEXT PAGE HVS)
+                // =========================================================
+        // TAB 3: CATATAN SUMMARY BELAJAR v3.4
+        // (FOLDER BERTINGKAT + IMPORT PDF/DOCX/PPT/XLSX FULLSCREEN
+        //  + FIX TOOLBAR DOCS + AUTO-NEXT PAGE HVS)
         // =========================================================
         let currentHvsPaperSize = 'a4'; // 'a4' | 'f4' | 'letter'
         let activeStudyFolderId = '';   // '' = Root (Beranda Docs)
+        let activeStudyFileId = null;   // ID file import yang sedang dibuka fullscreen
         let lastStudyDocProgramId = null;
         let savedDocRange = null;
         let activeDocEditorEl = null;
         const HVS_PAGE_MARKER = '<!-- HVS_PAGE_BREAK -->';
+
+        // --- HELPER FORMAT FILE IMPORT & EMBED PREVIEW URL ---
+        function getFileFormatMeta(extRaw) {
+            const ext = String(extRaw || '').toLowerCase().replace('.', '');
+            if (ext === 'pdf') return { label: 'PDF', icon: 'fa-file-pdf', bg: 'bg-red-50', text: 'text-red-600', border: 'border-red-200', badge: 'bg-red-600 text-white' };
+            if (['doc', 'docx', 'gdoc'].includes(ext)) return { label: 'WORD', icon: 'fa-file-word', bg: 'bg-blue-50', text: 'text-blue-600', border: 'border-blue-200', badge: 'bg-blue-600 text-white' };
+            if (['ppt', 'pptx', 'gslide'].includes(ext)) return { label: 'PPT', icon: 'fa-file-powerpoint', bg: 'bg-orange-50', text: 'text-orange-600', border: 'border-orange-200', badge: 'bg-orange-500 text-white' };
+            if (['xls', 'xlsx', 'csv', 'gsheet'].includes(ext)) return { label: 'EXCEL', icon: 'fa-file-excel', bg: 'bg-emerald-50', text: 'text-emerald-600', border: 'border-emerald-200', badge: 'bg-emerald-600 text-white' };
+            if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) return { label: 'GAMBAR', icon: 'fa-file-image', bg: 'bg-purple-50', text: 'text-purple-600', border: 'border-purple-200', badge: 'bg-purple-600 text-white' };
+            return { label: (ext || 'FILE').toUpperCase(), icon: 'fa-file-alt', bg: 'bg-slate-100', text: 'text-slate-600', border: 'border-slate-200', badge: 'bg-slate-700 text-white' };
+        }
+
+        function normalizeStudyPreviewUrl(rawUrl, fileId = '') {
+            if (fileId) {
+                return `https://drive.google.com/file/d/${fileId}/preview`;
+            }
+            const url = String(rawUrl || '').trim();
+            if (!url) return '';
+
+            // Link Google Drive (/file/d/ID/...)
+            const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+            if (driveMatch) return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
+
+            const driveOpenMatch = url.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+            if (driveOpenMatch) return `https://drive.google.com/file/d/${driveOpenMatch[1]}/preview`;
+
+            // Link Google Docs / Sheets / Slides
+            const gdocMatch = url.match(/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/);
+            if (gdocMatch) return `https://docs.google.com/${gdocMatch[1]}/d/${gdocMatch[2]}/preview`;
+
+            // Link file langsung (.pdf, .docx, .pptx, .xlsx) dari internet
+            if (/\.(pdf|docx?|pptx?|xlsx?)(\?.*)?$/i.test(url)) {
+                return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(url)}`;
+            }
+            return url;
+        }
+
+        function readFileAsBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const result = String(reader.result || '');
+                    const base64 = result.includes(',') ? result.split(',')[1] : result;
+                    resolve(base64);
+                };
+                reader.onerror = () => reject(new Error('Gagal membaca file.'));
+                reader.readAsDataURL(file);
+            });
+        }
+
+        function switchImportTab(mode) {
+            const upPanel = document.getElementById('import-tab-upload');
+            const lnkPanel = document.getElementById('import-tab-link');
+            const upBtn = document.getElementById('btn-import-tab-upload');
+            const lnkBtn = document.getElementById('btn-import-tab-link');
+            const modeInp = document.getElementById('import-mode-input');
+            if (!upPanel || !lnkPanel) return;
+
+            modeInp.value = mode;
+            if (mode === 'upload') {
+                upPanel.classList.remove('hide');
+                lnkPanel.classList.add('hide');
+                upBtn.className = 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-primary text-white shadow-sm cursor-pointer';
+                lnkBtn.className = 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer';
+            } else {
+                upPanel.classList.add('hide');
+                lnkPanel.classList.remove('hide');
+                lnkBtn.className = 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-primary text-white shadow-sm cursor-pointer';
+                upBtn.className = 'flex-1 py-2 rounded-xl text-xs font-extrabold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer';
+            }
+        }
+
+        function openImportStudyFileModal(programId) {
+            const currentPath = getFolderBreadcrumb(programId, activeStudyFolderId);
+            const lokasiLabel = currentPath.length > 0 ? currentPath.map(x => x.name).join(' / ') : 'Beranda Docs (Root)';
+
+            document.getElementById('modal-title').innerText = 'Import Dokumen Belajar';
+            document.getElementById('modal-body').innerHTML = `
+                <div class="space-y-4">
+                    <div class="text-xs bg-blue-50 text-blue-800 px-3 py-2 rounded-xl border border-blue-200 font-semibold">
+                        <i class="fas fa-folder-open mr-1.5 text-primary"></i>Simpan ke: <strong>${lokasiLabel}</strong>
+                    </div>
+
+                    <input type="hidden" id="import-mode-input" value="upload">
+                    <div class="flex gap-2 bg-gray-100 p-1 rounded-2xl">
+                        <button type="button" id="btn-import-tab-upload" onclick="switchImportTab('upload')" class="flex-1 py-2 rounded-xl text-xs font-extrabold bg-primary text-white shadow-sm cursor-pointer">
+                            <i class="fas fa-upload mr-1"></i> Upload File (HP/Laptop)
+                        </button>
+                        <button type="button" id="btn-import-tab-link" onclick="switchImportTab('link')" class="flex-1 py-2 rounded-xl text-xs font-extrabold bg-gray-100 text-gray-600 hover:bg-gray-200 cursor-pointer">
+                            <i class="fas fa-link mr-1"></i> Import via Link Drive/Web
+                        </button>
+                    </div>
+
+                    <!-- TAB UPLOAD FILE -->
+                    <div id="import-tab-upload" class="space-y-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Pilih File (PDF, Word, PPT, Excel, Gambar) *</label>
+                            <input type="file" id="imp-file-input" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.jpg,.jpeg,.png,.webp"
+                                onchange="if(this.files[0] && !document.getElementById('imp-file-title').value){ document.getElementById('imp-file-title').value = this.files[0].name.replace(/\\.[^/.]+$/, ''); }"
+                                class="w-full p-2.5 border-2 border-dashed border-blue-300 bg-blue-50/40 rounded-xl text-xs font-semibold text-gray-700 cursor-pointer">
+                            <p class="text-[11px] text-gray-500 mt-1">Maksimal <strong>15 MB</strong>. Untuk file lebih besar, gunakan tab <strong>Import via Link</strong>.</p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nama / Judul Tampilan</label>
+                            <input type="text" id="imp-file-title" placeholder="Otomatis mengikuti nama file jika dikosongkan" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                    </div>
+
+                    <!-- TAB IMPORT LINK -->
+                    <div id="import-tab-link" class="space-y-3 hide">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Judul Dokumen *</label>
+                            <input type="text" id="imp-link-title" placeholder="Contoh: Modul TWK 2026 / Slide Materi" class="w-full p-2.5 border border-gray-300 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">URL / Link Google Drive, Docs, Slides, Sheets, atau PDF *</label>
+                            <input type="url" id="imp-link-url" placeholder="https://drive.google.com/file/d/..." class="w-full p-2.5 border border-gray-300 rounded-xl text-sm outline-none focus:ring-2 focus:ring-primary">
+                            <p class="text-[11px] text-gray-500 mt-1">Pastikan link Google Drive sudah di-set <em>Anyone with the link can view</em> agar langsung tampil fullscreen.</p>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Format Dokumen</label>
+                            <select id="imp-link-ext" class="w-full p-2.5 bg-white border border-gray-300 rounded-xl text-sm font-bold outline-none cursor-pointer">
+                                <option value="pdf">PDF</option>
+                                <option value="docx">Word / Google Docs</option>
+                                <option value="pptx">PowerPoint / Google Slides</option>
+                                <option value="xlsx">Excel / Google Sheets</option>
+                                <option value="png">Gambar</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('modal-save-btn').classList.remove('hide');
+            document.getElementById('modal-save-btn').onclick = async () => {
+                const mode = document.getElementById('import-mode-input').value;
+                const todayStr = new Date().toISOString().split('T')[0];
+
+                if (mode === 'link') {
+                    const title = document.getElementById('imp-link-title').value.trim();
+                    const url = document.getElementById('imp-link-url').value.trim();
+                    const ext = document.getElementById('imp-link-ext').value;
+                    if (!title || !url) {
+                        showAlert('Lengkapi Data', 'Judul dokumen dan link wajib diisi.', 'error');
+                        return;
+                    }
+                    const newLinkDoc = {
+                        id: generateId(),
+                        program_id: programId,
+                        folder_id: activeStudyFolderId || '',
+                        date: todayStr,
+                        title: title,
+                        summary: '',
+                        doc_type: 'file',
+                        file_url: normalizeStudyPreviewUrl(url),
+                        file_id: '',
+                        file_ext: ext
+                    };
+                    saveStudySilent('study_notes', 'add', newLinkDoc, 'docs-save-status');
+                    closeModal();
+                    renderStudySchedule();
+                    showAlert('Berhasil', 'Dokumen link berhasil di-import dan siap dibuka fullscreen.', 'success');
+                    return;
+                }
+
+                // MODE UPLOAD FILE KE GOOGLE DRIVE
+                const fileInput = document.getElementById('imp-file-input');
+                const file = fileInput?.files?.[0];
+                if (!file) {
+                    showAlert('Pilih File', 'Silakan pilih file yang ingin di-import terlebih dahulu.', 'error');
+                    return;
+                }
+                if (file.size > 15 * 1024 * 1024) {
+                    showAlert('File Terlalu Besar', 'Ukuran maksimal upload langsung adalah 15 MB. Upload ke Google Drive dulu lalu pakai tab "Import via Link".', 'error');
+                    return;
+                }
+
+                const titleVal = document.getElementById('imp-file-title').value.trim() || file.name.replace(/\.[^/.]+$/, '');
+                const ext = (file.name.split('.').pop() || 'file').toLowerCase();
+
+                showLoading(true);
+                try {
+                    const base64Data = await readFileAsBase64(file);
+                    if (IS_PREVIEW) {
+                        const localUrl = URL.createObjectURL(file);
+                        const mockDoc = {
+                            id: generateId(), program_id: programId, folder_id: activeStudyFolderId || '',
+                            date: todayStr, title: titleVal, summary: '',
+                            doc_type: 'file', file_url: localUrl, file_id: '', file_ext: ext
+                        };
+                        if (!appData.study_notes) appData.study_notes = [];
+                        appData.study_notes.push(mockDoc);
+                        sessionStorage.setItem('appData', JSON.stringify(appData));
+                        closeModal();
+                        showLoading(false);
+                        renderStudySchedule();
+                        return;
+                    }
+
+                    const res = await fetch(GAS_URL, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            action: 'uploadStudyFile',
+                            id: generateId(),
+                            program_id: programId,
+                            folder_id: activeStudyFolderId || '',
+                            date: todayStr,
+                            title: titleVal,
+                            fileName: file.name,
+                            mimeType: file.type || 'application/octet-stream',
+                            fileExt: ext,
+                            base64Data: base64Data
+                        })
+                    });
+                    const json = await res.json();
+                    showLoading(false);
+
+                    if (json && json.success && json.doc) {
+                        if (!appData.study_notes) appData.study_notes = [];
+                        appData.study_notes.push(json.doc);
+                        sessionStorage.setItem('appData', JSON.stringify(appData));
+                        closeModal();
+                        renderStudySchedule();
+                        showAlert('Berhasil Di-import!', `File "${titleVal}" tersimpan di Google Drive dan siap dibuka fullscreen.`, 'success');
+                    } else {
+                        showAlert('Gagal Upload', (json && json.error) || 'Pastikan sudah menjalankan upgradeDatabaseStudyFolders & Deploy versi baru di Apps Script.', 'error');
+                    }
+                } catch (err) {
+                    showLoading(false);
+                    showAlert('Error Upload', err.message || 'Gagal mengunggah file ke server.', 'error');
+                }
+            };
+            openModal();
+        }
+
+        function openStudyItem(docId) {
+            const doc = (appData.study_notes || []).find(n => n.id === docId);
+            if (!doc) return;
+            if (doc.doc_type === 'file' || doc.file_url) {
+                openStudyFileFullscreen(docId);
+            } else {
+                openStudyDocFullscreen(docId);
+            }
+        }
+
+        function openStudyFileFullscreen(fileDocId) {
+            activeStudyDocId = null;
+            activeStudyFileId = fileDocId;
+            renderStudySchedule();
+        }
+
+        function closeStudyFileFullscreen() {
+            activeStudyFileId = null;
+            renderStudySchedule();
+        }
 
         // --- SELEKSI & TOOLBAR FIX (AGAR DROPDOWN & COLOR PICKER TIDAK HILANG FOKUS) ---
         function saveDocSelection(editorEl = null) {
@@ -4557,9 +4814,7 @@
                 sel.removeAllRanges();
                 try {
                     sel.addRange(savedDocRange);
-                } catch (e) {
-                    // fallback jika DOM berubah
-                }
+                } catch (e) {}
             }
             return targetEd;
         }
@@ -4695,16 +4950,14 @@
 
             showConfirm(
                 'Hapus Folder',
-                `Hapus folder "${folder.name}" beserta subfolder di dalamnya? File Docs di dalamnya tidak akan hilang, melainkan otomatis dipindahkan ke folder induk.`,
+                `Hapus folder "${folder.name}" beserta subfolder di dalamnya? File Docs & file import di dalamnya tidak akan hilang, melainkan otomatis dipindahkan ke folder induk.`,
                 () => {
-                    // Pindahkan semua dokumen di folder ini & subfoldernya ke parent folder
                     (appData.study_notes || []).forEach(doc => {
                         if (toDeleteIds.includes(doc.folder_id || '')) {
                             doc.folder_id = targetParent;
                             saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
                         }
                     });
-                    // Hapus folder & semua subfoldernya
                     toDeleteIds.forEach(fid => {
                         saveStudySilent('study_folders', 'delete', { id: fid }, 'docs-save-status');
                     });
@@ -4721,11 +4974,11 @@
             if (!doc) return;
             const optionsHtml = buildFolderOptionsHtml(doc.program_id, doc.folder_id || '');
 
-            document.getElementById('modal-title').innerText = 'Pindahkan Dokumen ke Folder';
+            document.getElementById('modal-title').innerText = 'Pindahkan File ke Folder';
             document.getElementById('modal-body').innerHTML = `
                 <form id="move-doc-form" class="space-y-4">
                     <div class="p-3 bg-gray-50 rounded-xl border border-gray-200">
-                        <div class="text-[11px] font-bold text-gray-400 uppercase">Dokumen Dipilih</div>
+                        <div class="text-[11px] font-bold text-gray-400 uppercase">File Dipilih</div>
                         <div class="text-sm font-extrabold text-gray-800 mt-0.5"><i class="fas fa-file-alt text-blue-600 mr-1.5"></i>${doc.title || 'Dokumen Tanpa Judul'}</div>
                     </div>
                     <div>
@@ -4743,7 +4996,7 @@
                 saveStudySilent('study_notes', 'edit', doc, 'docs-save-status');
                 closeModal();
                 renderStudySchedule();
-                showAlert('Berhasil Dipindahkan', 'Dokumen berhasil dipindahkan ke folder tujuan.', 'success');
+                showAlert('Berhasil Dipindahkan', 'File berhasil dipindahkan ke folder tujuan.', 'success');
             };
             openModal();
         }
@@ -4872,7 +5125,6 @@
             }
         }
 
-        // OTOMATIS PINDAH KE HALAMAN BERIKUTNYA SAAT UDAH DI UJUNG KERTAS HVS
         function checkHvsAutoPagination(editorEl) {
             if (!editorEl) return;
             const editors = Array.from(document.querySelectorAll('.hvs-page-editor'));
@@ -4889,7 +5141,6 @@
             }
             if (!nextEditor) return;
 
-            // Pindahkan elemen terakhir yang melewati batas kertas ke awal halaman berikutnya
             let movedNode = null;
             let guard = 0;
             while (editorEl.scrollHeight > maxH && editorEl.childNodes.length > 1 && guard < 15) {
@@ -4900,7 +5151,6 @@
                 guard++;
             }
 
-            // Jika kursor ada di akhir halaman yang luber, otomatis pindahkan fokus ke halaman berikutnya
             if (movedNode) {
                 nextEditor.focus();
                 const range = document.createRange();
@@ -4922,17 +5172,17 @@
             nextEditor.closest('.hvs-sheet')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
-        // --- RENDER GALERI FOLDER & DOCS + FULLSCREEN EDITOR ---
+        // --- RENDER GALERI FOLDER & DOCS/FILE + FULLSCREEN EDITOR / VIEWER ---
         function buildStudyWorkspaceNotesDocsHtml(prog) {
             if (lastStudyDocProgramId !== prog.id) {
                 activeStudyFolderId = '';
+                activeStudyFileId = null;
                 lastStudyDocProgramId = prog.id;
             }
 
             const allProgFolders = getProgramFolders(prog.id);
             const allProgNotes = (appData.study_notes || []).filter(n => n.program_id === prog.id);
 
-            // Reset jika folder aktif sudah dihapus
             if (activeStudyFolderId && !allProgFolders.some(f => f.id === activeStudyFolderId)) {
                 activeStudyFolderId = '';
             }
@@ -4979,7 +5229,7 @@
                                 </div>
                                 <div class="min-w-0 flex-1">
                                     <h5 class="font-extrabold text-sm text-gray-800 group-hover:text-primary truncate" title="${f.name}">${f.name}</h5>
-                                    <p class="text-[11px] text-gray-400 font-semibold mt-0.5">${subCount} Folder • ${docCount} Docs</p>
+                                    <p class="text-[11px] text-gray-400 font-semibold mt-0.5">${subCount} Folder • ${docCount} File</p>
                                 </div>
                             </div>
                             <div class="flex items-center gap-1 flex-shrink-0 admin-only" onclick="event.stopPropagation()">
@@ -5006,7 +5256,7 @@
                 `;
             }
 
-            // 3. KARTU DOKUMEN
+            // 3. KARTU DOKUMEN & FILE IMPORT
             let cardsHtml = `
                 <div onclick="createNewStudyDoc('${prog.id}')" class="bg-blue-50/70 hover:bg-blue-50 border-2 border-dashed border-blue-300 hover:border-primary rounded-2xl p-5 flex flex-col items-center justify-center text-center min-h-[250px] cursor-pointer transition group admin-only">
                     <div class="w-14 h-14 rounded-2xl bg-primary text-white flex items-center justify-center text-2xl shadow-md group-hover:scale-110 transition-transform mb-3">
@@ -5018,51 +5268,86 @@
             `;
 
             currentNotes.forEach(n => {
-                const pagesCount = getDocPagesArray(n.summary).length;
-                const previewText = stripHtmlToPlain(n.summary || '').trim().slice(0, 150) || 'Dokumen masih kosong. Klik untuk mulai menulis...';
-                cardsHtml += `
-                    <div onclick="openStudyDocFullscreen('${n.id}')" class="bg-white rounded-2xl border border-gray-200 hover:border-primary hover:shadow-lg transition-all cursor-pointer overflow-hidden flex flex-col justify-between min-h-[250px] group">
-                        <div class="bg-slate-100/80 p-3.5 flex-1 border-b border-gray-100 relative overflow-hidden">
-                            <div class="bg-white rounded-lg border border-gray-200 shadow-2xs p-3 h-36 overflow-hidden relative">
-                                <div class="text-[11px] font-extrabold text-gray-800 truncate mb-1.5">${n.title || 'Dokumen Tanpa Judul'}</div>
-                                <div class="text-[10px] text-gray-500 leading-relaxed line-clamp-5">${previewText}</div>
-                                <div class="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-white to-transparent"></div>
-                            </div>
-                            <span class="absolute bottom-2.5 right-3 text-[10px] font-bold bg-white/95 text-gray-600 px-2 py-0.5 rounded-md border border-gray-200 shadow-2xs">
-                                ${pagesCount} Hal
-                            </span>
-                        </div>
+                const isImported = (n.doc_type === 'file' || Boolean(n.file_url));
 
-                        <div class="p-3.5 bg-white flex items-center justify-between gap-2">
-                            <div class="min-w-0 flex-1">
-                                <h5 class="font-extrabold text-xs text-gray-800 group-hover:text-primary truncate">${n.title || 'Dokumen Tanpa Judul'}</h5>
-                                <p class="text-[10px] text-gray-400 font-semibold mt-0.5"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
+                if (isImported) {
+                    const fmt = getFileFormatMeta(n.file_ext);
+                    cardsHtml += `
+                        <div onclick="openStudyItem('${n.id}')" class="bg-white rounded-2xl border border-gray-200 hover:border-primary hover:shadow-lg transition-all cursor-pointer overflow-hidden flex flex-col justify-between min-h-[250px] group">
+                            <div class="${fmt.bg} p-4 flex-1 border-b ${fmt.border} relative flex flex-col items-center justify-center text-center">
+                                <div class="w-16 h-16 rounded-2xl bg-white shadow-sm border ${fmt.border} flex items-center justify-center text-3xl ${fmt.text} group-hover:scale-110 transition-transform mb-2">
+                                    <i class="fas ${fmt.icon}"></i>
+                                </div>
+                                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wider ${fmt.badge} shadow-2xs">${fmt.label}</span>
+                                <span class="text-[10px] text-gray-500 font-semibold mt-2">Klik untuk buka fullscreen</span>
                             </div>
-                            <div class="flex items-center gap-1 flex-shrink-0 admin-only" onclick="event.stopPropagation()">
-                                <button onclick="openMoveStudyDocModal('${n.id}')" class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition cursor-pointer" title="Pindahkan ke Folder">
-                                    <i class="fas fa-folder-open text-xs"></i>
-                                </button>
-                                <button onclick="deleteStudyDoc('${n.id}')" class="w-8 h-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition cursor-pointer" title="Hapus Dokumen">
-                                    <i class="fas fa-trash text-xs"></i>
-                                </button>
+
+                            <div class="p-3.5 bg-white flex items-center justify-between gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <h5 class="font-extrabold text-xs text-gray-800 group-hover:text-primary truncate" title="${n.title}">${n.title || 'File Tanpa Judul'}</h5>
+                                    <p class="text-[10px] text-gray-400 font-semibold mt-0.5"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
+                                </div>
+                                <div class="flex items-center gap-1 flex-shrink-0 admin-only" onclick="event.stopPropagation()">
+                                    <button onclick="openMoveStudyDocModal('${n.id}')" class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition cursor-pointer" title="Pindahkan ke Folder">
+                                        <i class="fas fa-folder-open text-xs"></i>
+                                    </button>
+                                    <button onclick="deleteStudyDoc('${n.id}')" class="w-8 h-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition cursor-pointer" title="Hapus File">
+                                        <i class="fas fa-trash text-xs"></i>
+                                    </button>
+                                </div>
                             </div>
                         </div>
-                    </div>
-                `;
+                    `;
+                } else {
+                    const pagesCount = getDocPagesArray(n.summary).length;
+                    const previewText = stripHtmlToPlain(n.summary || '').trim().slice(0, 150) || 'Dokumen masih kosong. Klik untuk mulai menulis...';
+                    cardsHtml += `
+                        <div onclick="openStudyItem('${n.id}')" class="bg-white rounded-2xl border border-gray-200 hover:border-primary hover:shadow-lg transition-all cursor-pointer overflow-hidden flex flex-col justify-between min-h-[250px] group">
+                            <div class="bg-slate-100/80 p-3.5 flex-1 border-b border-gray-100 relative overflow-hidden">
+                                <div class="bg-white rounded-lg border border-gray-200 shadow-2xs p-3 h-36 overflow-hidden relative">
+                                    <div class="text-[11px] font-extrabold text-gray-800 truncate mb-1.5">${n.title || 'Dokumen Tanpa Judul'}</div>
+                                    <div class="text-[10px] text-gray-500 leading-relaxed line-clamp-5">${previewText}</div>
+                                    <div class="absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-white to-transparent"></div>
+                                </div>
+                                <span class="absolute bottom-2.5 right-3 text-[10px] font-bold bg-white/95 text-gray-600 px-2 py-0.5 rounded-md border border-gray-200 shadow-2xs">
+                                    ${pagesCount} Hal
+                                </span>
+                            </div>
+
+                            <div class="p-3.5 bg-white flex items-center justify-between gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <h5 class="font-extrabold text-xs text-gray-800 group-hover:text-primary truncate">${n.title || 'Dokumen Tanpa Judul'}</h5>
+                                    <p class="text-[10px] text-gray-400 font-semibold mt-0.5"><i class="far fa-calendar-alt mr-1"></i>${formatDate(n.date)}</p>
+                                </div>
+                                <div class="flex items-center gap-1 flex-shrink-0 admin-only" onclick="event.stopPropagation()">
+                                    <button onclick="openMoveStudyDocModal('${n.id}')" class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition cursor-pointer" title="Pindahkan ke Folder">
+                                        <i class="fas fa-folder-open text-xs"></i>
+                                    </button>
+                                    <button onclick="deleteStudyDoc('${n.id}')" class="w-8 h-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition cursor-pointer" title="Hapus Dokumen">
+                                        <i class="fas fa-trash text-xs"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }
             });
 
             let galleryHtml = `
                 <div class="flex justify-between items-center mb-4 flex-wrap gap-3">
                     <div>
-                        <h4 class="font-extrabold text-gray-800 text-base">Dokumen &amp; Folder Belajar (${allProgNotes.length} Docs)</h4>
-                        <p class="text-xs text-gray-500">Susun catatan summary dalam folder bertingkat layaknya Google Drive.</p>
+                        <h4 class="font-extrabold text-gray-800 text-base">Dokumen &amp; Folder Belajar (${allProgNotes.length} File)</h4>
+                        <p class="text-xs text-gray-500">Buat catatan Docs, import PDF/Word/PPT/Excel, dan susun rapi dalam folder bertingkat.</p>
                     </div>
                     <div class="flex items-center gap-2 flex-wrap admin-only">
-                        <button onclick="openCreateStudyFolderModal('${prog.id}')" class="bg-amber-500 hover:bg-amber-600 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+                        <button onclick="openCreateStudyFolderModal('${prog.id}')" class="bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
                             <i class="fas fa-folder-plus"></i> Folder Baru
                         </button>
-                        <button onclick="createNewStudyDoc('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
-                            <i class="fas fa-plus"></i> Buat Dokumen Baru
+                        <button onclick="openImportStudyFileModal('${prog.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fas fa-file-import"></i> Import File
+                        </button>
+                        <button onclick="createNewStudyDoc('${prog.id}')" class="bg-primary hover:bg-blue-800 text-white px-3.5 py-2.5 rounded-xl text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer">
+                            <i class="fas fa-plus"></i> Buat Docs
                         </button>
                     </div>
                 </div>
@@ -5083,7 +5368,7 @@
 
                 <div>
                     <h5 class="text-xs font-extrabold text-gray-500 uppercase tracking-wider mb-3">
-                        <i class="fas fa-file-alt text-blue-500 mr-1.5"></i>File Dokumen (${currentNotes.length})
+                        <i class="fas fa-file-alt text-blue-500 mr-1.5"></i>File &amp; Dokumen (${currentNotes.length})
                     </h5>
                     <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
                         ${cardsHtml}
@@ -5091,7 +5376,56 @@
                 </div>
             `;
 
-            // 4. FULLSCREEN HVS DOCS EDITOR
+            // 4A. FULLSCREEN VIEWER UNTUK FILE IMPORT (PDF, DOCX, PPTX, XLSX, GAMBAR)
+            const activeFile = activeStudyFileId ? allProgNotes.find(n => n.id === activeStudyFileId) : null;
+            if (activeFile) {
+                const fmt = getFileFormatMeta(activeFile.file_ext);
+                const previewSrc = normalizeStudyPreviewUrl(activeFile.file_url, activeFile.file_id);
+                const openTabUrl = activeFile.file_id
+                    ? `https://drive.google.com/file/d/${activeFile.file_id}/view`
+                    : (activeFile.file_url || previewSrc);
+
+                const fileViewerHtml = `
+                    <div id="study-file-fullscreen" style="z-index: 100000050 !important;" class="fixed inset-0 bg-slate-900 flex flex-col">
+                        <div class="bg-white border-b border-gray-200 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm flex-shrink-0">
+                            <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                                <button onclick="closeStudyFileFullscreen()" class="px-3 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer flex-shrink-0">
+                                    <i class="fas fa-arrow-left text-primary"></i> <span class="hidden sm:inline">Kembali</span>
+                                </button>
+                                <div class="w-9 h-9 rounded-xl ${fmt.bg} ${fmt.text} border ${fmt.border} flex items-center justify-center text-base flex-shrink-0">
+                                    <i class="fas ${fmt.icon}"></i>
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-2">
+                                        <h4 class="text-sm sm:text-base font-extrabold text-gray-800 truncate">${activeFile.title || 'Dokumen'}</h4>
+                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold ${fmt.badge} flex-shrink-0">${fmt.label}</span>
+                                    </div>
+                                    <p class="text-[11px] text-gray-400 font-semibold">${prog.name} • ${formatDate(activeFile.date)}</p>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button onclick="openMoveStudyDocModal('${activeFile.id}')" class="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-xl text-xs font-bold transition cursor-pointer admin-only">
+                                    <i class="fas fa-folder-open mr-1"></i>Pindah Folder
+                                </button>
+                                <a href="${openTabUrl}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 bg-primary hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5">
+                                    <i class="fas fa-external-link-alt"></i> Buka di Tab Baru
+                                </a>
+                                <button onclick="deleteStudyDoc('${activeFile.id}')" class="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-xl text-xs font-bold transition cursor-pointer admin-only" title="Hapus File">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="flex-1 w-full bg-slate-800 relative">
+                            <iframe src="${previewSrc}" class="w-full h-full border-0 bg-white" allow="autoplay; fullscreen"></iframe>
+                        </div>
+                    </div>
+                `;
+                return galleryHtml + fileViewerHtml;
+            }
+
+            // 4B. FULLSCREEN HVS DOCS EDITOR
             const activeDoc = activeStudyDocId ? allProgNotes.find(n => n.id === activeStudyDocId) : null;
             if (!activeDoc) return galleryHtml;
 
@@ -5260,6 +5594,7 @@
         }
 
         function openStudyDocFullscreen(docId) {
+            activeStudyFileId = null;
             activeStudyDocId = docId;
             savedDocRange = null;
             activeDocEditorEl = null;
@@ -5284,8 +5619,13 @@
                 folder_id: activeStudyFolderId || '',
                 date: todayStr,
                 title: `Summary Belajar • ${formatDate(todayStr)}`,
-                summary: ''
+                summary: '',
+                doc_type: 'doc',
+                file_url: '',
+                file_id: '',
+                file_ext: ''
             };
+            activeStudyFileId = null;
             activeStudyDocId = newDoc.id;
             saveStudySilent('study_notes', 'add', newDoc, 'docs-save-status');
             renderStudySchedule();
@@ -5354,9 +5694,10 @@
         }
 
         function deleteStudyDoc(docId) {
-            showConfirm('Hapus Dokumen', 'Yakin ingin menghapus dokumen summary belajar ini secara permanen?', () => {
+            showConfirm('Hapus Dokumen / File', 'Yakin ingin menghapus item ini secara permanen?', () => {
                 saveStudySilent('study_notes', 'delete', { id: docId }, 'docs-save-status');
                 if (activeStudyDocId === docId) activeStudyDocId = null;
+                if (activeStudyFileId === docId) activeStudyFileId = null;
                 renderStudySchedule();
             });
         }
